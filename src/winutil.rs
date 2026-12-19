@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, bail};
-use image::RgbaImage;
+use image::{DynamicImage, ImageFormat, RgbaImage};
 use std::ffi::c_void;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -9,24 +9,25 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM};
+use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, RECT};
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows::Win32::System::Ole::{CF_DIB, CF_HDROP, CF_UNICODETEXT};
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     HOT_KEY_MODIFIERS, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
-    KEYEVENTF_KEYUP, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey, SendInput,
-    UnregisterHotKey, VIRTUAL_KEY, VK_CONTROL, VK_F, VK_F9, VK_K, VK_MENU, VK_RETURN, VK_V,
+    KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOUSEEVENTF_LEFTDOWN,
+    MOUSEEVENTF_LEFTUP, MapVirtualKeyW, RegisterHotKey, SendInput, UnregisterHotKey, VIRTUAL_KEY,
+    VK_CONTROL, VK_F, VK_F9, VK_K, VK_MENU, VK_RETURN, VK_V, mouse_event,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, EnumWindows, GA_ROOT, GetAncestor, GetForegroundWindow, GetWindowRect,
     GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, HWND_NOTOPMOST, HWND_TOPMOST,
     IsIconic, IsWindow, IsWindowVisible, MSG, PM_REMOVE, PeekMessageW, SW_MINIMIZE, SW_RESTORE,
-    SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SetForegroundWindow,
-    SetWindowPos, ShowWindow, WM_HOTKEY,
+    SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SetCursorPos,
+    SetForegroundWindow, SetWindowPos, ShowWindow, WM_HOTKEY,
 };
 use windows::core::BOOL;
 
@@ -251,12 +252,46 @@ fn is_foreground_target(hwnd: isize) -> bool {
     }
 }
 
+pub fn foreground_matches(hwnd: isize) -> bool {
+    is_foreground_target(hwnd)
+}
+
+pub fn click_window_fraction(hwnd: isize, fraction_x: f32, fraction_y: f32) -> Result<()> {
+    if !is_window(hwnd) {
+        bail!("目标窗口已关闭，无法点击输入区域");
+    }
+    let target = hwnd_from(hwnd);
+    let mut rect = RECT::default();
+    unsafe {
+        GetWindowRect(target, &mut rect).context("读取目标窗口位置失败")?;
+    }
+    let width = (rect.right - rect.left).max(1);
+    let height = (rect.bottom - rect.top).max(1);
+    let x = rect.left + (width as f32 * fraction_x.clamp(0.0, 1.0)) as i32;
+    let y = rect.top + (height as f32 * fraction_y.clamp(0.0, 1.0)) as i32;
+    unsafe {
+        SetCursorPos(x, y).context("移动鼠标到目标窗口失败")?;
+    }
+    thread::sleep(Duration::from_millis(35));
+    unsafe {
+        mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+        thread::sleep(Duration::from_millis(45));
+        mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+    }
+    thread::sleep(Duration::from_millis(100));
+    Ok(())
+}
+
 pub fn activate_window(hwnd: isize) -> Result<()> {
     if !is_window(hwnd) {
         bail!("目标窗口已关闭，请重新选择发送目标");
     }
     let target = hwnd_from(hwnd);
     unsafe {
+        if !IsWindowVisible(target).as_bool() {
+            let _ = ShowWindow(target, SW_SHOW);
+            thread::sleep(Duration::from_millis(160));
+        }
         if IsIconic(target).as_bool() {
             let _ = ShowWindow(target, SW_RESTORE);
             thread::sleep(Duration::from_millis(180));
@@ -389,7 +424,19 @@ pub fn set_clipboard_image(image: &RgbaImage) -> Result<()> {
         }
     }
 
-    with_clipboard(|| put_clipboard_bytes(CF_DIB.0 as u32, &dib))
+    let mut png = Vec::new();
+    DynamicImage::ImageRgba8(image.clone())
+        .write_to(&mut std::io::Cursor::new(&mut png), ImageFormat::Png)
+        .context("编码剪贴板 PNG 图片失败")?;
+    let png_format = unsafe { RegisterClipboardFormatW(windows::core::w!("PNG")) };
+
+    with_clipboard(|| {
+        put_clipboard_bytes(CF_DIB.0 as u32, &dib)?;
+        if png_format != 0 {
+            put_clipboard_bytes(png_format, &png)?;
+        }
+        Ok(())
+    })
 }
 
 pub fn set_clipboard_files(paths: &[PathBuf]) -> Result<()> {
@@ -429,12 +476,13 @@ pub fn set_clipboard_text(text: &str) -> Result<()> {
 }
 
 fn key_input(vk: VIRTUAL_KEY, key_up: bool) -> INPUT {
+    let scan = unsafe { MapVirtualKeyW(u32::from(vk.0), MAPVK_VK_TO_VSC) as u16 };
     INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
             ki: KEYBDINPUT {
                 wVk: vk,
-                wScan: 0,
+                wScan: scan,
                 dwFlags: if key_up {
                     KEYEVENTF_KEYUP
                 } else {
@@ -456,24 +504,27 @@ fn send_inputs(inputs: &[INPUT]) -> Result<()> {
 }
 
 pub fn send_combo(modifiers: &[VIRTUAL_KEY], key: VIRTUAL_KEY) -> Result<()> {
-    let mut inputs = Vec::with_capacity(modifiers.len() * 2 + 2);
     for modifier in modifiers {
-        inputs.push(key_input(*modifier, false));
+        send_inputs(&[key_input(*modifier, false)])?;
+        thread::sleep(Duration::from_millis(28));
     }
-    inputs.push(key_input(key, false));
-    inputs.push(key_input(key, true));
+    send_inputs(&[key_input(key, false)])?;
+    thread::sleep(Duration::from_millis(38));
+    send_inputs(&[key_input(key, true)])?;
+    thread::sleep(Duration::from_millis(24));
     for modifier in modifiers.iter().rev() {
-        inputs.push(key_input(*modifier, true));
+        send_inputs(&[key_input(*modifier, true)])?;
+        thread::sleep(Duration::from_millis(18));
     }
-    send_inputs(&inputs)?;
-    thread::sleep(Duration::from_millis(45));
+    thread::sleep(Duration::from_millis(55));
     Ok(())
 }
 
 pub fn send_key_tap(key: VIRTUAL_KEY) {
-    let inputs = [key_input(key, false), key_input(key, true)];
-    let _ = send_inputs(&inputs);
-    thread::sleep(Duration::from_millis(30));
+    let _ = send_inputs(&[key_input(key, false)]);
+    thread::sleep(Duration::from_millis(35));
+    let _ = send_inputs(&[key_input(key, true)]);
+    thread::sleep(Duration::from_millis(45));
 }
 
 pub fn send_ctrl(key: VIRTUAL_KEY) -> Result<()> {

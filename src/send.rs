@@ -24,6 +24,13 @@ fn pause(ms: u64) {
     thread::sleep(Duration::from_millis(ms));
 }
 
+fn check_qq_foreground(is_qq: bool, hwnd: isize) -> Result<()> {
+    if is_qq && !winutil::foreground_matches(hwnd) {
+        bail!("目标 QQ 窗口失去前台焦点，已取消发送以避免把按键发送到其他窗口");
+    }
+    Ok(())
+}
+
 pub fn send_file(job: &SendJob) -> SendOutcome {
     match send_file_inner(job) {
         Ok(message) => SendOutcome {
@@ -62,28 +69,45 @@ fn send_file_inner(job: &SendJob) -> Result<String> {
         AppKind::Other => AppKind::from_window_names(&job.target.app_name, &window_title),
         other => other,
     };
+    let is_qq = matches!(kind, AppKind::QQ);
     let delay = job.delay_ms.clamp(200, 3000);
 
     winutil::activate_window(hwnd).context("切换发送目标窗口失败")?;
-    pause(delay / 2);
+    pause(if is_qq { delay.max(350) } else { delay / 2 });
+    check_qq_foreground(is_qq, hwnd)?;
 
     let dialog = job.dialog.trim();
     if !dialog.is_empty() {
         winutil::set_clipboard_text(dialog).context("写入搜索文本到剪贴板失败")?;
         pause(90);
+        check_qq_foreground(is_qq, hwnd)?;
         if matches!(kind, AppKind::Feishu) {
             winutil::send_ctrl_k()?;
         } else {
             winutil::send_ctrl_f()?;
         }
-        pause(delay / 2);
+        pause(if is_qq { delay.max(600) } else { delay / 2 });
+        check_qq_foreground(is_qq, hwnd)?;
         winutil::send_ctrl_a()?;
         winutil::send_ctrl_v()?;
-        pause(delay / 2);
+        pause(if is_qq { delay.max(650) } else { delay / 2 });
+        check_qq_foreground(is_qq, hwnd)?;
         winutil::send_enter()?;
-        pause(delay + 250);
+        pause(if is_qq {
+            (delay + 450).max(1050)
+        } else {
+            delay + 250
+        });
+        check_qq_foreground(is_qq, hwnd)?;
     } else {
         pause(delay / 2);
+        check_qq_foreground(is_qq, hwnd)?;
+    }
+
+    if is_qq {
+        winutil::click_window_fraction(hwnd, 0.62, 0.79).context("点击 QQ 消息输入框失败")?;
+        pause(220);
+        check_qq_foreground(true, hwnd)?;
     }
 
     let is_image = winutil::is_image_path(&job.path);
@@ -96,15 +120,31 @@ fn send_file_inner(job: &SendJob) -> Result<String> {
         winutil::set_clipboard_files(&[job.path.clone()]).context("复制文件到剪贴板失败")?;
     }
     pause(120);
+    check_qq_foreground(is_qq, hwnd)?;
 
     winutil::send_ctrl_v().context("粘贴到目标窗口失败")?;
-    if is_image {
-        pause((delay / 2).max(200));
+    if is_qq {
+        pause(if is_image {
+            (delay + 500).max(1100)
+        } else {
+            (delay + 1000).max(1800)
+        });
+        check_qq_foreground(true, hwnd)?;
+        winutil::send_enter().context("按回车确认 QQ 发送失败")?;
+        pause(420);
+        if winutil::foreground_matches(hwnd) {
+            winutil::send_enter().context("按回车发送失败")?;
+            pause(220);
+        }
     } else {
-        pause(delay + 500);
+        if is_image {
+            pause((delay / 2).max(200));
+        } else {
+            pause(delay + 500);
+        }
+        winutil::send_enter().context("按回车发送失败")?;
+        pause(180);
     }
-    winutil::send_enter().context("按回车发送失败")?;
-    pause(180);
 
     let target_name = if window_title.trim().is_empty() {
         format!("{} 窗口", kind.label())
