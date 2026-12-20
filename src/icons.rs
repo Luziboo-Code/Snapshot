@@ -2,7 +2,6 @@ use gpui::{Svg, prelude::*, px, svg};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
-    Logo,
     Window,
     Desktop,
     Region,
@@ -38,7 +37,6 @@ pub enum Icon {
 pub fn icon(name: Icon, size: f32, color: impl Into<gpui::Hsla>) -> Svg {
     let mut element = svg().size(px(size)).text_color(color).flex_none();
     element = match name {
-        Icon::Logo => element.data(include_bytes!("../assets/icons/logo.svg")),
         Icon::Window => element.data(include_bytes!("../assets/icons/window.svg")),
         Icon::Desktop => element.data(include_bytes!("../assets/icons/desktop.svg")),
         Icon::Region => element.data(include_bytes!("../assets/icons/region.svg")),

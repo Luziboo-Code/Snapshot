@@ -42,18 +42,8 @@ ICONS = {
     "terminal.svg": svg('<path d="M4 17l6-6-6-6"/><path d="M12 19h8"/>'),
 }
 
-LOGO = ('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">'
-        '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
-        '<stop offset="0" stop-color="#3B82F6"/><stop offset="1" stop-color="#1D4ED8"/>'
-        '</linearGradient></defs>'
-        '<rect x="1" y="1" width="30" height="30" rx="8" fill="url(#g)"/>'
-        '<path d="M8 12V8h4M20 8h4v4M24 20v4h-4M12 24H8v-4" stroke="#fff" stroke-width="2.6" '
-        'stroke-linecap="round" stroke-linejoin="round"/>'
-        '<circle cx="16" cy="16" r="5.6" fill="#fff"/>'
-        '<circle cx="16" cy="16" r="3.6" fill="#EF4444"/></svg>\n')
-
 os.makedirs(OUT, exist_ok=True)
-for name, content in {**ICONS, "logo.svg": LOGO}.items():
+for name, content in ICONS.items():
     with open(os.path.join(OUT, name), "w", encoding="utf-8") as f:
         f.write(content)
-print(f"wrote {len(ICONS) + 1} icons into {OUT}")
+print(f"wrote {len(ICONS)} icons into {OUT}")

@@ -212,6 +212,7 @@ pub struct AppSettings {
     pub merge_pdf: bool,
     pub send_delay_wechat_sec: u32,
     pub send_delay_qq_sec: u32,
+    pub send_delay_feishu_sec: u32,
     pub output_dir: String,
     pub ffmpeg_path: String,
     pub always_on_top: bool,
@@ -243,6 +244,7 @@ impl Default for AppSettings {
             merge_pdf: false,
             send_delay_wechat_sec: 0,
             send_delay_qq_sec: 0,
+            send_delay_feishu_sec: 0,
             output_dir: default_output_dir(),
             ffmpeg_path: String::new(),
             always_on_top: true,
@@ -265,6 +267,7 @@ impl AppSettings {
         self.send_delay_ms = self.send_delay_ms.clamp(200, 3_000);
         self.send_delay_wechat_sec = self.send_delay_wechat_sec.clamp(0, 120);
         self.send_delay_qq_sec = self.send_delay_qq_sec.clamp(0, 120);
+        self.send_delay_feishu_sec = self.send_delay_feishu_sec.clamp(0, 120);
         if self.output_dir.trim().is_empty() {
             self.output_dir = default_output_dir();
         }
@@ -422,6 +425,7 @@ mod tests {
         assert!(!settings.merge_pdf);
         assert_eq!(settings.send_delay_wechat_sec, 0);
         assert_eq!(settings.send_delay_qq_sec, 0);
+        assert_eq!(settings.send_delay_feishu_sec, 0);
 
         let legacy: AppSettings =
             serde_json::from_str(r#"{"change_threshold_pct": 12.5}"#).unwrap();
@@ -430,6 +434,7 @@ mod tests {
         assert!(!legacy.merge_pdf);
         assert_eq!(legacy.send_delay_wechat_sec, 0);
         assert_eq!(legacy.send_delay_qq_sec, 0);
+        assert_eq!(legacy.send_delay_feishu_sec, 0);
         assert!((legacy.change_threshold_pct - 12.5).abs() < 0.001);
 
         let mut enabled = settings;

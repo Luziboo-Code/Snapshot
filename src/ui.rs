@@ -140,6 +140,7 @@ pub struct CaptureApp {
     threshold_input: Entity<TextInput>,
     wechat_delay_input: Entity<TextInput>,
     qq_delay_input: Entity<TextInput>,
+    feishu_delay_input: Entity<TextInput>,
     console_input: Entity<TextInput>,
     console_open: bool,
     console_log: VecDeque<LogEntry>,
@@ -157,6 +158,7 @@ pub struct CaptureApp {
     slider_drag: widgets::SliderDrag,
     scroll_drags: ScrollDrags,
     roi_drag: Rc<Cell<Option<widgets::RoiDrag>>>,
+    app_icon: Arc<RenderImage>,
     windows: Vec<WindowInfo>,
     windows_loaded: bool,
     monitors: Vec<MonitorInfo>,
@@ -312,6 +314,8 @@ impl CaptureApp {
             cx.new(|cx| TextInput::new(cx, settings.send_delay_wechat_sec.to_string(), "0"));
         let qq_delay_input =
             cx.new(|cx| TextInput::new(cx, settings.send_delay_qq_sec.to_string(), "0"));
+        let feishu_delay_input =
+            cx.new(|cx| TextInput::new(cx, settings.send_delay_feishu_sec.to_string(), "0"));
         let console_input = cx.new(|cx| {
             let mut input = TextInput::new(cx, "", "输入命令，Enter 执行；help 查看命令");
             input.set_dark(true, cx);
@@ -341,7 +345,7 @@ impl CaptureApp {
         let mut console_log = VecDeque::new();
         console_log.push_back(LogEntry::new(
             LogLevel::Info,
-            format!("{} 命令行窗口 v0.2.0", APP_TITLE),
+            format!("{} 命令行窗口 v0.3.0", APP_TITLE),
         ));
         console_log.push_back(LogEntry::new(
             LogLevel::Info,
@@ -350,6 +354,10 @@ impl CaptureApp {
 
         let own_hwnd = winutil::find_own_main_window(WINDOW_TITLE_HINT);
         let console_open = std::env::args().any(|arg| arg == "--console" || arg == "-c");
+        let app_icon_pixels = image::load_from_memory(include_bytes!("../assets/app-icon.png"))
+            .expect("decode embedded app icon")
+            .to_rgba8();
+        let app_icon = rgba_to_render_image(&app_icon_pixels);
         let mut app = Self {
             settings,
             window_filter_input,
@@ -367,6 +375,7 @@ impl CaptureApp {
             threshold_input,
             wechat_delay_input,
             qq_delay_input,
+            feishu_delay_input,
             console_input,
             console_open,
             console_log,
@@ -384,6 +393,7 @@ impl CaptureApp {
             slider_drag: widgets::SliderDrag::new(),
             scroll_drags: ScrollDrags::default(),
             roi_drag: Rc::new(Cell::new(None)),
+            app_icon,
             windows: Vec::new(),
             windows_loaded: false,
             monitors: Vec::new(),
@@ -560,6 +570,8 @@ impl CaptureApp {
         settings.send_delay_wechat_sec =
             parse_delay_sec(&Self::read_input(&self.wechat_delay_input, cx));
         settings.send_delay_qq_sec = parse_delay_sec(&Self::read_input(&self.qq_delay_input, cx));
+        settings.send_delay_feishu_sec =
+            parse_delay_sec(&Self::read_input(&self.feishu_delay_input, cx));
         if let Ok(value) = Self::read_input(&self.threshold_input, cx)
             .trim()
             .parse::<f32>()
@@ -1296,6 +1308,7 @@ impl CaptureApp {
             match kind {
                 AppKind::WeChat => parse_delay_sec(&Self::read_input(&self.wechat_delay_input, cx)),
                 AppKind::QQ => parse_delay_sec(&Self::read_input(&self.qq_delay_input, cx)),
+                AppKind::Feishu => parse_delay_sec(&Self::read_input(&self.feishu_delay_input, cx)),
                 _ => 0,
             }
         } else {
@@ -1998,7 +2011,7 @@ impl CaptureApp {
                     .pl(px(16.))
                     .pr(px(10.))
                     .window_control_area(WindowControlArea::Drag)
-                    .child(icon(Icon::Logo, 26., theme::accent()))
+                    .child(img(self.app_icon.clone()).size(px(26.)).flex_none())
                     .child(
                         div()
                             .text_size(px(16.))
@@ -2536,7 +2549,7 @@ impl CaptureApp {
                     .border_color(theme::border())
                     .text_size(px(11.))
                     .text_color(theme::text3())
-                    .child("版本 0.2.0  ·  所有设置会自动保存"),
+                    .child("版本 0.3.0  ·  所有设置会自动保存"),
             )
     }
 
@@ -4139,7 +4152,7 @@ impl CaptureApp {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(field_label("发送前延迟（秒，仅微信 / QQ 图片）"))
+                    .child(field_label("发送前延迟（秒，仅微信 / QQ / 飞书图片）"))
                     .child(
                         div()
                             .flex()
@@ -4153,6 +4166,12 @@ impl CaptureApp {
                             .child(compact_input_field(
                                 "QQ",
                                 &self.qq_delay_input,
+                                window,
+                                cx,
+                            ))
+                            .child(compact_input_field(
+                                "飞书",
+                                &self.feishu_delay_input,
                                 window,
                                 cx,
                             )),
