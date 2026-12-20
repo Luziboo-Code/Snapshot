@@ -1,6 +1,6 @@
 [package]
 name = "video-shot-assistant"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 description = "Snapshot · 视频截图助手 - 窗口/桌面/区域画面捕获、变化自动截图、导出与自动发送工具"
 build = "build.rs"
@@ -21,6 +21,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 smallvec = "1"
 unicode-segmentation = "1"
 flate2 = "1"
+sha2 = "0.11"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }

@@ -173,7 +173,7 @@ pub fn run_session(settings: AppSettings, tx: Sender<SessionEvent>, stop: Arc<At
             "已开启「仅监测指定区域变化」，但区域宽度或高度为 0，本次按整幅画面监测",
         );
     }
-    let outcome = match settings.export_mode {
+    let mut outcome = match settings.export_mode {
         ExportMode::Image => {
             if settings.auto_capture {
                 run_auto_images(
@@ -198,8 +198,62 @@ pub fn run_session(settings: AppSettings, tx: Sender<SessionEvent>, stop: Arc<At
         ),
     };
     drop(window_guard);
+    merge_pdf_if_enabled(&settings, &output_dir, &mut outcome, &tx);
 
     finish(&tx, started, Some(outcome), None, String::new());
+}
+
+fn is_pdf_source_image(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|ext| ext.to_str())
+            .map(|ext| ext.to_ascii_lowercase())
+            .as_deref(),
+        Some("png" | "jpg" | "jpeg" | "webp" | "bmp")
+    )
+}
+
+fn merge_pdf_if_enabled(
+    settings: &AppSettings,
+    output_dir: &Path,
+    outcome: &mut RunOutcome,
+    tx: &Sender<SessionEvent>,
+) {
+    if !settings.merge_pdf {
+        return;
+    }
+    let images: Vec<PathBuf> = outcome
+        .saved_paths
+        .iter()
+        .filter(|path| is_pdf_source_image(path))
+        .cloned()
+        .collect();
+    if images.is_empty() {
+        return;
+    }
+    let parent = images[0].parent().unwrap_or(output_dir);
+    let pdf_path = if parent != output_dir {
+        unique_file(parent, "snapshots", "pdf")
+    } else {
+        unique_file(
+            output_dir,
+            &format!("snapshot_{}", timestamp_compact()),
+            "pdf",
+        )
+    };
+    match crate::pdf::images_to_pdf(&images, &pdf_path) {
+        Ok(pages) => {
+            log_event(
+                tx,
+                LogLevel::Success,
+                format!("已将 {pages} 张截图整合为 PDF：{}", pdf_path.display()),
+            );
+            outcome.saved_paths.push(pdf_path);
+        }
+        Err(err) => {
+            log_event(tx, LogLevel::Error, format!("整合 PDF 失败：{err:#}"));
+        }
+    }
 }
 
 fn finish(
@@ -1181,5 +1235,49 @@ mod tests {
         assert!(frames >= 5, "only {frames} frames");
         assert!(path.is_file() && fs::metadata(&path).unwrap().len() > 1000);
         let _ = fs::remove_dir_all(&settings.output_dir);
+    }
+
+    #[test]
+    fn pdf_merge_setting_generates_pdf_for_session_images() {
+        let output_dir = std::env::temp_dir().join(format!(
+            "vsa_session_pdf_test_{}_{}",
+            std::process::id(),
+            timestamp_compact()
+        ));
+        let session_dir = output_dir.join("monitor_test");
+        fs::create_dir_all(&session_dir).unwrap();
+        let first = session_dir.join("shot_001.png");
+        let second = session_dir.join("shot_002.png");
+        image::RgbaImage::from_pixel(64, 48, image::Rgba([200, 40, 40, 255]))
+            .save(&first)
+            .unwrap();
+        image::RgbaImage::from_pixel(80, 60, image::Rgba([40, 120, 200, 255]))
+            .save(&second)
+            .unwrap();
+        let mut settings = AppSettings::default();
+        settings.merge_pdf = true;
+        let mut outcome = RunOutcome {
+            saved_paths: vec![first.clone(), second.clone()],
+            error: None,
+            reason: String::new(),
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        merge_pdf_if_enabled(&settings, &output_dir, &mut outcome, &tx);
+        assert_eq!(outcome.saved_paths.len(), 3);
+        let pdf_path = outcome.saved_paths.last().unwrap().clone();
+        assert_eq!(pdf_path.file_name().unwrap(), "snapshots.pdf");
+        let bytes = fs::read(&pdf_path).unwrap();
+        assert!(bytes.starts_with(b"%PDF-1.4"));
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.contains("/Count 2"));
+        let messages: Vec<String> = rx
+            .try_iter()
+            .filter_map(|event| match event {
+                SessionEvent::Log { message, .. } => Some(message),
+                _ => None,
+            })
+            .collect();
+        assert!(messages.iter().any(|line| line.contains("整合为 PDF")));
+        let _ = fs::remove_dir_all(&output_dir);
     }
 }

@@ -41,6 +41,10 @@ fn format_threshold_value(value: f32) -> String {
     }
 }
 
+fn parse_delay_sec(text: &str) -> u32 {
+    text.trim().parse::<u32>().unwrap_or(0).min(120)
+}
+
 fn monitor_source_name(info: &MonitorInfo) -> String {
     if !info.friendly_name.trim().is_empty() {
         info.friendly_name.trim().to_string()
@@ -134,6 +138,8 @@ pub struct CaptureApp {
     ffmpeg_input: Entity<TextInput>,
     dialog_input: Entity<TextInput>,
     threshold_input: Entity<TextInput>,
+    wechat_delay_input: Entity<TextInput>,
+    qq_delay_input: Entity<TextInput>,
     console_input: Entity<TextInput>,
     console_open: bool,
     console_log: VecDeque<LogEntry>,
@@ -195,13 +201,42 @@ impl CaptureApp {
 
         let send_events = tx.clone();
         thread::spawn(move || {
+            use video_shot_assistant::dedupe::SentImageHistory;
+            let mut sent_history = SentImageHistory::load_default();
             while let Ok(job) = send_rx.recv() {
+                let fingerprint = SentImageHistory::job_fingerprint(&job);
+                if let Some(fingerprint) = &fingerprint
+                    && sent_history.contains(&job, fingerprint)
+                {
+                    let file_name = job
+                        .path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .to_string();
+                    let message = format!(
+                        "检测到相同图片之前已发送过（同一目标和会话），已跳过发送：{file_name}"
+                    );
+                    if send_events.send(UiEvent::SendSkipped { message }).is_err() {
+                        break;
+                    }
+                    continue;
+                }
                 let outcome = core_send::send_file(&job);
                 let is_ok = outcome.ok;
                 if send_events.send(UiEvent::Send(outcome)).is_err() {
                     break;
                 }
                 if is_ok {
+                    if let Some(fingerprint) = &fingerprint {
+                        sent_history.record(&job, fingerprint);
+                        if let Err(err) = sent_history.save() {
+                            let _ = send_events.send(UiEvent::Notice {
+                                level: LogLevel::Warn,
+                                message: format!("保存已发送图片历史失败：{err:#}"),
+                            });
+                        }
+                    }
                     thread::sleep(Duration::from_millis(300));
                 } else {
                     thread::sleep(Duration::from_millis(100));
@@ -273,6 +308,10 @@ impl CaptureApp {
                 "0-100",
             )
         });
+        let wechat_delay_input =
+            cx.new(|cx| TextInput::new(cx, settings.send_delay_wechat_sec.to_string(), "0"));
+        let qq_delay_input =
+            cx.new(|cx| TextInput::new(cx, settings.send_delay_qq_sec.to_string(), "0"));
         let console_input = cx.new(|cx| {
             let mut input = TextInput::new(cx, "", "输入命令，Enter 执行；help 查看命令");
             input.set_dark(true, cx);
@@ -302,7 +341,7 @@ impl CaptureApp {
         let mut console_log = VecDeque::new();
         console_log.push_back(LogEntry::new(
             LogLevel::Info,
-            format!("{} 命令行窗口 v0.1.1", APP_TITLE),
+            format!("{} 命令行窗口 v0.2.0", APP_TITLE),
         ));
         console_log.push_back(LogEntry::new(
             LogLevel::Info,
@@ -326,6 +365,8 @@ impl CaptureApp {
             ffmpeg_input,
             dialog_input,
             threshold_input,
+            wechat_delay_input,
+            qq_delay_input,
             console_input,
             console_open,
             console_log,
@@ -516,6 +557,9 @@ impl CaptureApp {
             .trim()
             .parse::<u32>()
             .unwrap_or(0);
+        settings.send_delay_wechat_sec =
+            parse_delay_sec(&Self::read_input(&self.wechat_delay_input, cx));
+        settings.send_delay_qq_sec = parse_delay_sec(&Self::read_input(&self.qq_delay_input, cx));
         if let Ok(value) = Self::read_input(&self.threshold_input, cx)
             .trim()
             .parse::<f32>()
@@ -1234,7 +1278,7 @@ impl CaptureApp {
         self.settings.send_target = Some(target.clone());
         let job = SendJob {
             path: path.clone(),
-            target,
+            target: target.clone(),
             dialog: Self::read_input(&self.dialog_input, cx).trim().to_string(),
             delay_ms: self.settings.send_delay_ms,
         };
@@ -1243,6 +1287,42 @@ impl CaptureApp {
             .unwrap_or_default()
             .to_string_lossy()
             .to_string();
+        let kind = if target.app_kind == AppKind::Other {
+            AppKind::from_window_names(&target.app_name, &target.title)
+        } else {
+            target.app_kind
+        };
+        let delay_sec = if winutil::is_image_path(&path) {
+            match kind {
+                AppKind::WeChat => parse_delay_sec(&Self::read_input(&self.wechat_delay_input, cx)),
+                AppKind::QQ => parse_delay_sec(&Self::read_input(&self.qq_delay_input, cx)),
+                _ => 0,
+            }
+        } else {
+            0
+        };
+        if delay_sec > 0 {
+            let send_tx = self.send_tx.clone();
+            let log_tx = self.tx.clone();
+            let delayed_job = job.clone();
+            let delayed_name = file_name.clone();
+            thread::spawn(move || {
+                thread::sleep(Duration::from_secs(u64::from(delay_sec)));
+                if send_tx.send(delayed_job).is_err() {
+                    let _ = log_tx.send(UiEvent::Notice {
+                        level: LogLevel::Error,
+                        message: format!("延迟发送队列不可用，无法发送：{delayed_name}"),
+                    });
+                }
+            });
+            self.push_log(
+                LogLevel::Info,
+                format!(
+                    "已加入延迟发送队列：{file_name}（等待 {delay_sec} 秒后发送；期间更清晰的画面会覆盖该截图）"
+                ),
+            );
+            return;
+        }
         match self.send_tx.send(job) {
             Ok(()) => {
                 self.push_log(
@@ -1630,6 +1710,11 @@ impl CaptureApp {
                         },
                         outcome.message,
                     );
+                }
+                UiEvent::SendSkipped { message } => {
+                    self.status_title = "已跳过重复图片".into();
+                    self.status_level = LogLevel::Info;
+                    self.push_log(LogLevel::Info, message);
                 }
                 UiEvent::Notice { level, message } => {
                     self.push_log(level, message);
@@ -2451,7 +2536,7 @@ impl CaptureApp {
                     .border_color(theme::border())
                     .text_size(px(11.))
                     .text_color(theme::text3())
-                    .child("版本 0.1.1  ·  所有设置会自动保存"),
+                    .child("版本 0.2.0  ·  所有设置会自动保存"),
             )
     }
 
@@ -3326,6 +3411,21 @@ impl CaptureApp {
             );
         }
 
+        content.push(
+            switch_row(
+                "pdf-merge-toggle",
+                "将全部截图整合为 PDF",
+                "每次监测或录制结束时，把本次保存的全部截图按时间顺序合并成一个多页 PDF 文件",
+                self.settings.merge_pdf,
+                cx.listener(|this, _, _, cx| {
+                    this.settings.merge_pdf = !this.settings.merge_pdf;
+                    this.persist_settings(cx);
+                    cx.notify();
+                }),
+            )
+            .into_any_element(),
+        );
+
         card()
             .child(section_header("02", "导出设置", Icon::Sliders))
             .child(div().flex().w_full().gap(px(7.)).children(mode_tabs))
@@ -4037,6 +4137,37 @@ impl CaptureApp {
             .child(
                 div()
                     .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(field_label("发送前延迟（秒，仅微信 / QQ 图片）"))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(6.))
+                            .child(compact_input_field(
+                                "微信",
+                                &self.wechat_delay_input,
+                                window,
+                                cx,
+                            ))
+                            .child(compact_input_field(
+                                "QQ",
+                                &self.qq_delay_input,
+                                window,
+                                cx,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(theme::text2())
+                            .line_height(px(17.))
+                            .child("用于等待网络图片加载清晰：延迟期间若同一内容出现更清晰画面，会自动覆盖最近截图；延迟结束后再发送该文件，从而发出最清晰版本。0 表示立即发送。"),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
                     .items_center()
                     .justify_between()
                     .gap_2()
@@ -4084,7 +4215,7 @@ impl CaptureApp {
                             .text_size(px(11.))
                             .line_height(px(17.))
                             .text_color(theme::warn())
-                            .child("自动发送会模拟前台切换、剪贴板粘贴与回车键。发送前请确认已勾选正确窗口和对话框，并在测试会话中先试用。"),
+                            .child("自动发送会模拟前台切换、剪贴板粘贴与回车键。发送前请确认已勾选正确窗口和对话框，并在测试会话中先试用。相同图片发送到同一目标和会话时会自动跳过，避免重复发送。"),
                     ),
             );
         card_el

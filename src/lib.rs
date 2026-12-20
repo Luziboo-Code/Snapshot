@@ -1,8 +1,10 @@
 pub mod capture;
 pub mod config;
+pub mod dedupe;
 pub mod diff;
 pub mod export;
 pub mod ffmpeg_bundle;
+pub mod pdf;
 pub mod send;
 pub mod session;
 #[cfg(target_os = "windows")]

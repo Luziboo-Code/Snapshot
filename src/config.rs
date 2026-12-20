@@ -209,6 +209,9 @@ pub struct AppSettings {
     pub change_region_y: u32,
     pub change_region_width: u32,
     pub change_region_height: u32,
+    pub merge_pdf: bool,
+    pub send_delay_wechat_sec: u32,
+    pub send_delay_qq_sec: u32,
     pub output_dir: String,
     pub ffmpeg_path: String,
     pub always_on_top: bool,
@@ -237,6 +240,9 @@ impl Default for AppSettings {
             change_region_y: 0,
             change_region_width: 0,
             change_region_height: 0,
+            merge_pdf: false,
+            send_delay_wechat_sec: 0,
+            send_delay_qq_sec: 0,
             output_dir: default_output_dir(),
             ffmpeg_path: String::new(),
             always_on_top: true,
@@ -257,6 +263,8 @@ impl AppSettings {
         self.change_threshold_pct = self.change_threshold_pct.clamp(0.0, 100.0);
         self.min_shot_interval_ms = self.min_shot_interval_ms.clamp(0, 30_000);
         self.send_delay_ms = self.send_delay_ms.clamp(200, 3_000);
+        self.send_delay_wechat_sec = self.send_delay_wechat_sec.clamp(0, 120);
+        self.send_delay_qq_sec = self.send_delay_qq_sec.clamp(0, 120);
         if self.output_dir.trim().is_empty() {
             self.output_dir = default_output_dir();
         }
@@ -411,11 +419,17 @@ mod tests {
         let settings = AppSettings::default();
         assert!(!settings.change_region_enabled);
         assert_eq!(settings.change_image_region(), None);
+        assert!(!settings.merge_pdf);
+        assert_eq!(settings.send_delay_wechat_sec, 0);
+        assert_eq!(settings.send_delay_qq_sec, 0);
 
         let legacy: AppSettings =
             serde_json::from_str(r#"{"change_threshold_pct": 12.5}"#).unwrap();
         assert!(!legacy.change_region_enabled);
         assert_eq!(legacy.change_region_width, 0);
+        assert!(!legacy.merge_pdf);
+        assert_eq!(legacy.send_delay_wechat_sec, 0);
+        assert_eq!(legacy.send_delay_qq_sec, 0);
         assert!((legacy.change_threshold_pct - 12.5).abs() < 0.001);
 
         let mut enabled = settings;

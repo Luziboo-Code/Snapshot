@@ -19,6 +19,9 @@ pub enum UiEvent {
         message: String,
     },
     Send(SendOutcome),
+    SendSkipped {
+        message: String,
+    },
     Notice {
         level: LogLevel,
         message: String,
