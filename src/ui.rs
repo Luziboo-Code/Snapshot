@@ -345,7 +345,7 @@ impl CaptureApp {
         let mut console_log = VecDeque::new();
         console_log.push_back(LogEntry::new(
             LogLevel::Info,
-            format!("{} 命令行窗口 v0.3.0", APP_TITLE),
+            format!("{} 命令行窗口 v0.4.0", APP_TITLE),
         ));
         console_log.push_back(LogEntry::new(
             LogLevel::Info,
@@ -2549,7 +2549,7 @@ impl CaptureApp {
                     .border_color(theme::border())
                     .text_size(px(11.))
                     .text_color(theme::text3())
-                    .child("版本 0.3.0  ·  所有设置会自动保存"),
+                    .child("版本 0.4.0  ·  所有设置会自动保存"),
             )
     }
 

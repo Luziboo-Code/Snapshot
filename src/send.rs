@@ -32,7 +32,10 @@ fn check_qq_foreground(is_qq: bool, hwnd: isize) -> Result<()> {
 }
 
 pub fn send_file(job: &SendJob) -> SendOutcome {
-    match send_file_inner(job) {
+    let previous_foreground = winutil::foreground_hwnd();
+    let result = send_file_inner(job);
+    restore_previous_foreground(previous_foreground, job.target.hwnd as isize);
+    match result {
         Ok(message) => SendOutcome {
             path: job.path.clone(),
             ok: true,
@@ -44,6 +47,20 @@ pub fn send_file(job: &SendJob) -> SendOutcome {
             message: format!("{err:#}"),
         },
     }
+}
+
+fn restore_previous_foreground(previous: isize, target: isize) {
+    if previous == 0 || previous == target || !winutil::is_window(previous) {
+        return;
+    }
+    if winutil::foreground_hwnd() == previous {
+        return;
+    }
+    if let Err(err) = winutil::activate_window(previous) {
+        log::warn!("恢复发送前的活动窗口失败：{err:#}");
+        return;
+    }
+    thread::sleep(Duration::from_millis(100));
 }
 
 fn send_file_inner(job: &SendJob) -> Result<String> {
