@@ -2,28 +2,120 @@ use crate::config::SourceConfig;
 use anyhow::{Context, Result, anyhow, bail};
 use image::{Rgba, RgbaImage};
 use std::ffi::c_void;
-use windows::Win32::Foundation::{COLORREF, HWND};
+use std::thread;
+use std::time::Duration;
+use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GWL_EXSTYLE, GetForegroundWindow, GetLayeredWindowAttributes, GetWindowLongPtrW,
-    GetWindowPlacement, IsIconic, IsWindow, LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA,
-    SW_MINIMIZE, SW_RESTORE, SW_SHOWNOACTIVATE, SetForegroundWindow, SetLayeredWindowAttributes,
-    SetWindowLongPtrW, SetWindowPlacement, ShowWindow, WINDOWPLACEMENT, WS_EX_LAYERED,
-    WS_EX_TRANSPARENT,
+    GA_ROOT, GWL_EXSTYLE, GetAncestor, GetForegroundWindow, GetLayeredWindowAttributes,
+    GetSystemMetrics, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, HWND_NOTOPMOST,
+    HWND_TOPMOST, IsIconic, IsWindow, IsWindowVisible, LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA,
+    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNOACTIVATE,
+    SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPlacement,
+    SetWindowPos, ShowWindow, WINDOWPLACEMENT, WS_EX_LAYERED, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    WindowFromPoint,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowCaptureAction {
     None,
     Ghosted,
+    GhostedOccluded,
+    Released,
     UserRestored,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GhostReason {
+    Minimized,
+    Occluded,
 }
 
 pub struct WindowCaptureGuard {
     hwnd: isize,
     ghosted: bool,
+    ghost_reason: Option<GhostReason>,
+    cover_hwnd: isize,
+    original_topmost: bool,
     original_style: isize,
     original_placement: Option<WINDOWPLACEMENT>,
     original_layer: Option<(COLORREF, u8, LAYERED_WINDOW_ATTRIBUTES_FLAGS)>,
+}
+
+fn window_rect(handle: HWND) -> Option<RECT> {
+    let mut rect = RECT::default();
+    unsafe { GetWindowRect(handle, &mut rect) }
+        .ok()
+        .map(|_| rect)
+}
+
+fn rect_covers(outer: &RECT, inner: &RECT) -> bool {
+    outer.left <= inner.left
+        && outer.top <= inner.top
+        && outer.right >= inner.right
+        && outer.bottom >= inner.bottom
+}
+
+fn window_covers(cover: HWND, target: HWND) -> bool {
+    if !unsafe { IsWindowVisible(cover) }.as_bool() || unsafe { IsIconic(cover) }.as_bool() {
+        return false;
+    }
+    let (Some(cover_rect), Some(target_rect)) = (window_rect(cover), window_rect(target)) else {
+        return false;
+    };
+    rect_covers(&cover_rect, &target_rect)
+}
+
+fn root_window(handle: HWND) -> HWND {
+    let root = unsafe { GetAncestor(handle, GA_ROOT) };
+    if root.0.is_null() { handle } else { root }
+}
+
+/// Returns the top-level window fully covering `target`, if any.
+/// Fast path checks the foreground window; fallback samples points across the target
+/// so coverage by multiple windows is also detected.
+fn covering_window(target: HWND) -> Option<isize> {
+    let fg = unsafe { GetForegroundWindow() };
+    if fg.0.is_null() || fg == target {
+        return None;
+    }
+    let fg_root = root_window(fg);
+    if fg_root == target {
+        return None;
+    }
+    if window_covers(fg_root, target) {
+        return Some(fg_root.0 as isize);
+    }
+
+    let target_rect = window_rect(target)?;
+    let target_width = (target_rect.right - target_rect.left).max(1);
+    let target_height = (target_rect.bottom - target_rect.top).max(1);
+    let virtual_left = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
+    let virtual_top = unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) };
+    let virtual_right = virtual_left + unsafe { GetSystemMetrics(SM_CXVIRTUALSCREEN) };
+    let virtual_bottom = virtual_top + unsafe { GetSystemMetrics(SM_CYVIRTUALSCREEN) };
+    let mut cover: Option<isize> = None;
+    for fraction_y in [8, 29, 50, 71, 92] {
+        for fraction_x in [8, 29, 50, 71, 92] {
+            let x = target_rect.left + target_width * fraction_x / 100;
+            let y = target_rect.top + target_height * fraction_y / 100;
+            if x < virtual_left || x >= virtual_right || y < virtual_top || y >= virtual_bottom {
+                continue;
+            }
+            let hit = unsafe { WindowFromPoint(POINT { x, y }) };
+            if hit.0.is_null() {
+                continue;
+            }
+            let hit_root = root_window(hit);
+            if hit_root == target {
+                return None;
+            }
+            if cover.is_none() {
+                cover = Some(hit_root.0 as isize);
+            }
+        }
+    }
+    cover
 }
 
 impl WindowCaptureGuard {
@@ -41,6 +133,9 @@ impl WindowCaptureGuard {
         let mut guard = Self {
             hwnd,
             ghosted: false,
+            ghost_reason: None,
+            cover_hwnd: 0,
+            original_topmost: false,
             original_style: 0,
             original_placement: None,
             original_layer: None,
@@ -59,27 +154,63 @@ impl WindowCaptureGuard {
         }
 
         if self.ghosted {
-            if unsafe { IsIconic(raw) }.as_bool() {
-                self.release_ghost_style(raw);
-                self.clear_ghost_state();
+            return self.handle_ghosted(raw);
+        }
+
+        if unsafe { IsIconic(raw) }.as_bool() {
+            return self.begin_ghost(raw, GhostReason::Minimized, 0);
+        }
+
+        let foreground = unsafe { GetForegroundWindow() };
+        if !foreground.0.is_null() && root_window(foreground) == raw {
+            return Ok(WindowCaptureAction::None);
+        }
+        if let Some(cover) = covering_window(raw) {
+            return self.begin_ghost(raw, GhostReason::Occluded, cover);
+        }
+        Ok(WindowCaptureAction::None)
+    }
+
+    fn handle_ghosted(&mut self, raw: HWND) -> Result<WindowCaptureAction> {
+        let foreground = unsafe { GetForegroundWindow() };
+        if !foreground.0.is_null() && root_window(foreground) == raw {
+            self.release_ghost_style(raw);
+            self.clear_ghost_state();
+            return Ok(WindowCaptureAction::UserRestored);
+        }
+        if unsafe { IsIconic(raw) }.as_bool() {
+            let reason = self.ghost_reason;
+            self.release_ghost_style(raw);
+            self.clear_ghost_state();
+            if reason == Some(GhostReason::Minimized) {
                 unsafe {
                     let _ = ShowWindow(raw, SW_RESTORE);
                     let _ = SetForegroundWindow(raw);
                 }
                 return Ok(WindowCaptureAction::UserRestored);
             }
-            if unsafe { GetForegroundWindow() } == raw {
+            return self.ensure_capturable();
+        }
+        if self.ghost_reason == Some(GhostReason::Occluded) {
+            let cover = HWND(self.cover_hwnd as *mut c_void);
+            let still_covered = self.cover_hwnd != 0
+                && unsafe { IsWindow(Some(cover)) }.as_bool()
+                && window_covers(cover, raw);
+            if !still_covered {
                 self.release_ghost_style(raw);
                 self.clear_ghost_state();
-                return Ok(WindowCaptureAction::UserRestored);
+                return Ok(WindowCaptureAction::Released);
             }
-            return Ok(WindowCaptureAction::None);
         }
+        Ok(WindowCaptureAction::None)
+    }
 
-        if !unsafe { IsIconic(raw) }.as_bool() {
-            return Ok(WindowCaptureAction::None);
-        }
-
+    fn begin_ghost(
+        &mut self,
+        raw: HWND,
+        reason: GhostReason,
+        cover_hwnd: isize,
+    ) -> Result<WindowCaptureAction> {
         let mut placement = WINDOWPLACEMENT {
             length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
             ..Default::default()
@@ -88,6 +219,7 @@ impl WindowCaptureGuard {
             .ok()
             .map(|_| placement);
         self.original_style = unsafe { GetWindowLongPtrW(raw, GWL_EXSTYLE) };
+        self.original_topmost = self.original_style as u32 & WS_EX_TOPMOST.0 != 0;
         let had_layered = self.original_style as u32 & WS_EX_LAYERED.0 != 0;
         self.original_layer = if had_layered {
             let mut color_key = COLORREF::default();
@@ -109,21 +241,106 @@ impl WindowCaptureGuard {
 
         let new_style =
             self.original_style | WS_EX_LAYERED.0 as isize | WS_EX_TRANSPARENT.0 as isize;
-        unsafe {
-            SetWindowLongPtrW(raw, GWL_EXSTYLE, new_style);
-            SetLayeredWindowAttributes(raw, COLORREF(0), 0, LWA_ALPHA)
-                .context("设置目标窗口透明捕获状态失败")?;
-            let _ = ShowWindow(raw, SW_SHOWNOACTIVATE);
-            if IsIconic(raw).as_bool() {
-                let _ = ShowWindow(raw, SW_RESTORE);
+        let setup = (|| -> Result<()> {
+            unsafe {
+                SetWindowLongPtrW(raw, GWL_EXSTYLE, new_style);
+                SetLayeredWindowAttributes(raw, COLORREF(0), 0, LWA_ALPHA)
+                    .context("设置目标窗口透明捕获状态失败")?;
+                if IsIconic(raw).as_bool() {
+                    let _ = ShowWindow(raw, SW_SHOWNOACTIVATE);
+                }
             }
+            if unsafe { IsIconic(raw) }.as_bool() {
+                self.wait_until_visible(raw)?;
+            }
+            unsafe {
+                let _ = SetWindowPos(
+                    raw,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                );
+            }
+            // Nudge visibility while the window is transparent + topmost so Chromium/Electron
+            // recomputes native window occlusion and resumes real-time rendering.
+            unsafe {
+                let _ = ShowWindow(raw, SW_MINIMIZE);
+            }
+            thread::sleep(Duration::from_millis(180));
+            unsafe {
+                let _ = ShowWindow(raw, SW_SHOWNOACTIVATE);
+            }
+            self.wait_until_visible(raw)?;
+            unsafe {
+                let _ = SetWindowPos(
+                    raw,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                );
+            }
+            Ok(())
+        })();
+        if let Err(err) = setup {
+            self.release_ghost_style(raw);
+            self.clear_ghost_state();
+            return Err(err);
         }
         self.ghosted = true;
-        Ok(WindowCaptureAction::Ghosted)
+        self.ghost_reason = Some(reason);
+        self.cover_hwnd = cover_hwnd;
+        thread::sleep(Duration::from_millis(80));
+        Ok(match reason {
+            GhostReason::Minimized => WindowCaptureAction::Ghosted,
+            GhostReason::Occluded => WindowCaptureAction::GhostedOccluded,
+        })
+    }
+
+    fn wait_until_visible(&self, raw: HWND) -> Result<()> {
+        for _ in 0..24 {
+            if !unsafe { IsIconic(raw) }.as_bool() {
+                return Ok(());
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        unsafe {
+            let _ = ShowWindow(raw, SW_SHOWNOACTIVATE);
+        }
+        thread::sleep(Duration::from_millis(140));
+        if !unsafe { IsIconic(raw) }.as_bool() {
+            return Ok(());
+        }
+        unsafe {
+            let _ = ShowWindow(raw, SW_RESTORE);
+        }
+        thread::sleep(Duration::from_millis(140));
+        if unsafe { IsIconic(raw) }.as_bool() {
+            bail!("无法恢复目标窗口以继续捕获");
+        }
+        Ok(())
     }
 
     fn release_ghost_style(&self, raw: HWND) {
         unsafe {
+            let _ = SetWindowPos(
+                raw,
+                Some(if self.original_topmost {
+                    HWND_TOPMOST
+                } else {
+                    HWND_NOTOPMOST
+                }),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            );
             SetWindowLongPtrW(raw, GWL_EXSTYLE, self.original_style);
             if let Some((color_key, alpha, flags)) = self.original_layer {
                 let _ = SetLayeredWindowAttributes(raw, color_key, alpha, flags);
@@ -133,6 +350,9 @@ impl WindowCaptureGuard {
 
     fn clear_ghost_state(&mut self) {
         self.ghosted = false;
+        self.ghost_reason = None;
+        self.cover_hwnd = 0;
+        self.original_topmost = false;
         self.original_style = 0;
         self.original_placement = None;
         self.original_layer = None;
@@ -142,6 +362,9 @@ impl WindowCaptureGuard {
         Self {
             hwnd: 0,
             ghosted: false,
+            ghost_reason: None,
+            cover_hwnd: 0,
+            original_topmost: false,
             original_style: 0,
             original_placement: None,
             original_layer: None,
@@ -163,7 +386,9 @@ impl Drop for WindowCaptureGuard {
             if !IsWindow(Some(raw)).as_bool() {
                 return;
             }
-            if !IsIconic(raw).as_bool() {
+            if self.ghost_reason == Some(GhostReason::Minimized)
+                && !IsIconic(raw).as_bool()
+            {
                 if let Some(placement) = &self.original_placement {
                     let _ = SetWindowPlacement(raw, placement);
                 } else {
@@ -445,6 +670,31 @@ mod tests {
             is_minimized: false,
         };
         assert_eq!(info.display_name(), "文档  ·  notepad.exe");
+    }
+
+    #[test]
+    fn rect_covers_requires_full_occlusion() {
+        let target = RECT {
+            left: 620,
+            top: 80,
+            right: 1380,
+            bottom: 780,
+        };
+        let full_cover = RECT {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        };
+        let partial_cover = RECT {
+            left: 0,
+            top: 0,
+            right: 1379,
+            bottom: 780,
+        };
+        assert!(rect_covers(&full_cover, &target));
+        assert!(!rect_covers(&partial_cover, &target));
+        assert!(!rect_covers(&target, &full_cover));
     }
 
     #[test]

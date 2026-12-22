@@ -149,7 +149,7 @@ pub fn run_session(settings: AppSettings, tx: Sender<SessionEvent>, stop: Arc<At
                 log_event(
                     &tx,
                     LogLevel::Info,
-                    "目标窗口处于最小化状态：采集期间已临时无感恢复用于捕获，停止后会自动恢复最小化",
+                    "目标窗口当前处于最小化或被完全遮挡状态：采集期间已临时启用无感保持渲染，停止采集或窗口恢复显示后会自动还原",
                 );
             }
             guard
@@ -376,7 +376,17 @@ fn log_guard_action(action: WindowCaptureAction, tx: &Sender<SessionEvent>, scen
         WindowCaptureAction::Ghosted => log_event(
             tx,
             LogLevel::Info,
-            format!("检测到目标窗口被最小化：已临时无感恢复以继续{scene}，停止后会自动恢复最小化"),
+            format!("检测到目标窗口被最小化：已临时无感恢复并保持渲染以继续{scene}，停止后会自动恢复最小化"),
+        ),
+        WindowCaptureAction::GhostedOccluded => log_event(
+            tx,
+            LogLevel::Info,
+            format!("检测到目标窗口被其他窗口完全遮挡：已临时启用无感保持渲染（透明、鼠标穿透、不抢焦点）以继续{scene}，遮挡解除或停止采集后自动恢复显示"),
+        ),
+        WindowCaptureAction::Released => log_event(
+            tx,
+            LogLevel::Info,
+            "目标窗口遮挡已解除：已取消透明保持渲染状态并恢复窗口正常显示，采集继续",
         ),
         WindowCaptureAction::UserRestored => log_event(
             tx,
