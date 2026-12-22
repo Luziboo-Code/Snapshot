@@ -2180,21 +2180,27 @@ impl CaptureApp {
                             .rounded_lg()
                             .cursor_pointer()
                             .bg(if topmost {
-                                theme::panel_alt()
+                                theme::accent_soft()
                             } else {
                                 theme::panel()
                             })
                             .text_color(if topmost {
-                                theme::text()
+                                theme::accent()
                             } else {
                                 theme::text2()
                             })
-                            .hover(|s| s.bg(theme::hover()))
+                            .hover(|s| {
+                                s.bg(if topmost {
+                                    theme::accent_soft_hover()
+                                } else {
+                                    theme::hover()
+                                })
+                            })
                             .child(icon(
                                 if topmost { Icon::Pin } else { Icon::PinOff },
                                 15.,
                                 if topmost {
-                                    theme::text()
+                                    theme::accent()
                                 } else {
                                     theme::text2()
                                 },
@@ -2492,11 +2498,11 @@ fn switch_row(
 }
 
 fn app_badge(kind: AppKind) -> Div {
-    let label = match kind {
-        AppKind::WeChat => "微",
-        AppKind::Feishu => "飞",
-        AppKind::QQ => "Q",
-        AppKind::Other => "窗",
+    let (label, fg, bg) = match kind {
+        AppKind::WeChat => ("微", theme::success(), theme::success_soft()),
+        AppKind::Feishu => ("飞", theme::accent(), theme::accent_soft()),
+        AppKind::QQ => ("Q", theme::warn(), theme::warn_soft()),
+        AppKind::Other => ("窗", theme::text2(), theme::panel_alt()),
     };
     div()
         .flex()
@@ -2505,9 +2511,9 @@ fn app_badge(kind: AppKind) -> Div {
         .flex_none()
         .size(px(28.))
         .rounded_lg()
-        .bg(theme::panel_alt())
-        .text_color(theme::text2())
-        .font_weight(theme::WEIGHT_MEDIUM)
+        .bg(bg)
+        .text_color(fg)
+        .font_weight(theme::WEIGHT_SEMI)
         .text_size(px(12.))
         .child(label)
 }
@@ -2548,7 +2554,7 @@ impl CaptureApp {
             .w(px(SIDEBAR_WIDTH))
             .flex_none()
             .h_full()
-            .bg(theme::bg())
+            .bg(theme::sidebar_bg())
             .border_r_1()
             .border_color(theme::border())
             .child(
@@ -2622,9 +2628,9 @@ impl CaptureApp {
                                     .px(px(10.))
                                     .rounded_md()
                                     .bg(theme::panel_alt())
-                                    .text_color(theme::text2())
+                                    .text_color(theme::accent())
                                     .cursor_pointer()
-                                    .hover(|s| s.bg(theme::hover()))
+                                    .hover(|s| s.bg(theme::accent_soft()))
                                     .child(if self.update_checking {
                                         "检查中…"
                                     } else {
@@ -4464,7 +4470,7 @@ impl CaptureApp {
             (theme::record_soft(), theme::danger())
         } else {
             match status_level {
-                LogLevel::Info => (theme::panel_alt(), theme::text2()),
+                LogLevel::Info => (theme::accent_soft(), theme::accent()),
                 LogLevel::Success => (theme::success_soft(), theme::success()),
                 LogLevel::Warn => (theme::warn_soft(), theme::warn()),
                 LogLevel::Error => (theme::danger_soft(), theme::danger()),
@@ -4659,7 +4665,7 @@ impl CaptureApp {
                                 .px(px(12.))
                                 .py(px(6.))
                                 .rounded_full()
-                                .bg(rgba(0xB91C1CE6))
+                                .bg(rgba(0xBF3434E6))
                                 .text_color(gpui::white())
                                 .text_size(px(11.5))
                                 .font_weight(theme::WEIGHT_MEDIUM)
@@ -4680,7 +4686,7 @@ impl CaptureApp {
                                     .px(px(12.))
                                     .py(px(6.))
                                     .rounded_full()
-                                    .bg(rgba(0x18181BE6))
+                                    .bg(rgba(0x101827E6))
                                     .text_color(theme::preview_text())
                                     .text_size(px(11.5))
                                     .font_features(theme::tabular_nums())
@@ -4701,7 +4707,7 @@ impl CaptureApp {
                                 .px(px(12.))
                                 .py(px(6.))
                                 .rounded_full()
-                                .bg(rgba(0x18181BE6))
+                                .bg(rgba(0x101827E6))
                                 .text_color(theme::preview_text())
                                 .text_size(px(11.))
                                 .child(icon(Icon::Target, 12., theme::preview_text()))
@@ -4720,7 +4726,7 @@ impl CaptureApp {
                                 .px(px(10.))
                                 .py(px(4.))
                                 .rounded_lg()
-                                .bg(rgba(0x18181BE6))
+                                .bg(rgba(0x101827E6))
                                 .text_size(px(11.))
                                 .text_color(theme::preview_text())
                                 .font_features(theme::tabular_nums())
@@ -4946,10 +4952,12 @@ impl CaptureApp {
                 Icon::Bolt,
                 "最近变化幅度",
                 diff_text,
-                if self.last_diff_pct.is_some() {
-                    theme::text()
-                } else {
-                    theme::text3()
+                match self.last_diff_pct {
+                    Some(pct) if pct > 0.0 && pct >= self.settings.change_threshold_pct => {
+                        theme::accent()
+                    }
+                    Some(_) => theme::text(),
+                    None => theme::text3(),
                 },
             ))
             .child(div().w(px(1.)).bg(theme::border()).my(px(4.)))
@@ -4960,7 +4968,7 @@ impl CaptureApp {
                 if self.send_fail_count > 0 {
                     theme::danger()
                 } else if self.send_ok_count > 0 {
-                    theme::text()
+                    theme::success()
                 } else {
                     theme::text3()
                 },
@@ -5346,7 +5354,7 @@ impl CaptureApp {
                             .px(px(12.))
                             .rounded_lg()
                             .bg(theme::console_accent())
-                            .text_color(gpui::rgb(0x0B1220))
+                            .text_color(theme::console_bg())
                             .text_size(px(12.))
                             .font_weight(theme::WEIGHT_SEMI)
                             .cursor_pointer()
