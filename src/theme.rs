@@ -1,9 +1,18 @@
-use gpui::{FontWeight, Rgba, rgb};
+use gpui::{FontFeatures, FontWeight, Rgba, rgb};
+use std::sync::Arc;
 
-pub const FONT_FAMILY: &str = "Microsoft YaHei UI";
+pub const FONT_FAMILY: &str = "Noto Sans SC";
+pub const FONT_MONO: &str = "Consolas";
+
+pub fn tabular_nums() -> FontFeatures {
+    FontFeatures(Arc::new(vec![
+        ("tnum".to_string(), 1),
+        ("lnum".to_string(), 1),
+    ]))
+}
 
 pub fn bg() -> Rgba {
-    rgb(0xF4F6FB)
+    rgb(0xF4F4F5)
 }
 
 pub fn panel() -> Rgba {
@@ -11,31 +20,31 @@ pub fn panel() -> Rgba {
 }
 
 pub fn panel_alt() -> Rgba {
-    rgb(0xF8FAFC)
+    rgb(0xF7F7F8)
 }
 
 pub fn hover() -> Rgba {
-    rgb(0xF1F5F9)
+    rgb(0xEFEFF1)
 }
 
 pub fn border() -> Rgba {
-    rgb(0xE4E9F2)
+    rgb(0xE7E7EA)
 }
 
 pub fn border_strong() -> Rgba {
-    rgb(0xCBD5E1)
+    rgb(0xD4D4D8)
 }
 
 pub fn text() -> Rgba {
-    rgb(0x0F172A)
+    rgb(0x18181B)
 }
 
 pub fn text2() -> Rgba {
-    rgb(0x5B6B82)
+    rgb(0x52525B)
 }
 
 pub fn text3() -> Rgba {
-    rgb(0x94A3B8)
+    rgb(0xA1A1AA)
 }
 
 pub fn accent() -> Rgba {
@@ -47,23 +56,19 @@ pub fn accent_hover() -> Rgba {
 }
 
 pub fn accent_soft() -> Rgba {
-    rgb(0xEAF2FF)
+    rgb(0xEEF4FF)
 }
 
 pub fn accent_soft_hover() -> Rgba {
-    rgb(0xDCE9FF)
-}
-
-pub fn accent_border() -> Rgba {
-    rgb(0xBFDBFE)
+    rgb(0xE2ECFF)
 }
 
 pub fn success() -> Rgba {
-    rgb(0x059669)
+    rgb(0x15803D)
 }
 
 pub fn success_soft() -> Rgba {
-    rgb(0xE6F7EF)
+    rgb(0xF0FDF4)
 }
 
 pub fn warn() -> Rgba {
@@ -71,79 +76,79 @@ pub fn warn() -> Rgba {
 }
 
 pub fn warn_soft() -> Rgba {
-    rgb(0xFEF3E2)
+    rgb(0xFFFBEB)
 }
 
 pub fn danger() -> Rgba {
-    rgb(0xDC2626)
-}
-
-pub fn danger_hover() -> Rgba {
     rgb(0xB91C1C)
 }
 
+pub fn danger_hover() -> Rgba {
+    rgb(0x991B1B)
+}
+
 pub fn danger_soft() -> Rgba {
-    rgb(0xFDE8E8)
+    rgb(0xFEF2F2)
 }
 
 pub fn record_soft() -> Rgba {
-    rgb(0xFEECEC)
+    rgb(0xFEF2F2)
 }
 
 pub fn preview_bg() -> Rgba {
-    rgb(0x0F172A)
+    rgb(0x0E0E10)
 }
 
 pub fn preview_text() -> Rgba {
-    rgb(0xCBD5E1)
+    rgb(0xD4D4D8)
 }
 
 pub fn preview_muted() -> Rgba {
-    rgb(0x64748B)
+    rgb(0x71717A)
 }
 
 pub fn scrollbar_track() -> Rgba {
-    rgb(0xEEF2F7)
+    rgb(0xECECEE)
 }
 
 pub fn scrollbar_thumb() -> Rgba {
-    rgb(0xB6C2D2)
+    rgb(0xC4C4C8)
 }
 
 pub fn scrollbar_thumb_hover() -> Rgba {
-    rgb(0x7C8CA3)
+    rgb(0x8A8A93)
 }
 
 pub fn console_bg() -> Rgba {
-    rgb(0x0B1220)
+    rgb(0x0D0D0F)
 }
 
 pub fn console_panel() -> Rgba {
-    rgb(0x111A2E)
+    rgb(0x161618)
 }
 
 pub fn console_border() -> Rgba {
-    rgb(0x24324A)
+    rgb(0x27272A)
 }
 
 pub fn console_text() -> Rgba {
-    rgb(0xE2E8F0)
+    rgb(0xE4E4E7)
 }
 
 pub fn console_muted() -> Rgba {
-    rgb(0x8293AA)
+    rgb(0x8B8B93)
 }
 
 pub fn console_accent() -> Rgba {
-    rgb(0x60A5FA)
+    rgb(0x93C5FD)
 }
 
 pub fn console_success() -> Rgba {
-    rgb(0x6EE7B7)
+    rgb(0x86EFAC)
 }
 
 pub fn console_warn() -> Rgba {
-    rgb(0xFBBF24)
+    rgb(0xFCD34D)
 }
 
 pub fn console_error() -> Rgba {

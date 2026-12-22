@@ -29,7 +29,7 @@ use video_shot_assistant::{
 const APP_TITLE: &str = "Snapshot";
 const WINDOW_TITLE_HINT: &str = "Snapshot";
 const TITLEBAR_HEIGHT: f32 = 48.0;
-const SIDEBAR_WIDTH: f32 = 398.0;
+const SIDEBAR_WIDTH: f32 = 384.0;
 
 fn format_threshold_value(value: f32) -> String {
     let value = value.clamp(0.0, 100.0);
@@ -67,14 +67,6 @@ impl SourceMode {
             SourceConfig::Window { .. } => Self::Window,
             SourceConfig::Monitor { .. } => Self::Desktop,
             SourceConfig::Region { .. } => Self::Region,
-        }
-    }
-
-    fn index(self) -> &'static str {
-        match self {
-            Self::Window => "A",
-            Self::Desktop => "B",
-            Self::Region => "C",
         }
     }
 
@@ -2107,21 +2099,21 @@ impl CaptureApp {
                     .gap_2()
                     .h_full()
                     .pl(px(16.))
-                    .pr(px(10.))
+                    .pr(px(16.))
                     .window_control_area(WindowControlArea::Drag)
-                    .child(img(self.app_icon.clone()).size(px(26.)).flex_none())
+                    .child(img(self.app_icon.clone()).size(px(24.)).flex_none())
                     .child(
                         div()
-                            .text_size(px(16.))
-                            .font_weight(theme::WEIGHT_BOLD)
+                            .text_size(px(15.))
+                            .font_weight(theme::WEIGHT_SEMI)
                             .text_color(theme::text())
                             .child(APP_TITLE),
                     )
-                    .child(div().w(px(1.)).h(px(14.)).bg(theme::border()).mx(px(2.)))
+                    .child(div().w(px(1.)).h(px(14.)).bg(theme::border()).mx(px(4.)))
                     .child(
                         div()
-                            .text_size(px(12.5))
-                            .text_color(theme::text2())
+                            .text_size(px(12.))
+                            .text_color(theme::text3())
                             .child("视频截图助手"),
                     ),
             )
@@ -2135,40 +2127,34 @@ impl CaptureApp {
                 div()
                     .flex()
                     .items_center()
-                    .gap_1()
-                    .pr(px(6.))
+                    .gap(px(4.))
+                    .pr(px(8.))
                     .child(
                         div()
                             .id("titlebar-console")
                             .flex()
                             .items_center()
                             .gap(px(6.))
-                            .h(px(30.))
-                            .px(px(9.))
+                            .h(px(32.))
+                            .px(px(12.))
                             .rounded_lg()
                             .cursor_pointer()
                             .bg(if self.console_open {
-                                theme::console_panel()
+                                theme::panel_alt()
                             } else {
                                 theme::panel()
                             })
                             .text_color(if self.console_open {
-                                theme::console_accent()
+                                theme::text()
                             } else {
                                 theme::text2()
                             })
-                            .hover(|s| {
-                                s.bg(if self.console_open {
-                                    gpui::rgb(0x17233B)
-                                } else {
-                                    theme::hover()
-                                })
-                            })
+                            .hover(|s| s.bg(theme::hover()))
                             .child(icon(
                                 Icon::Terminal,
                                 15.,
                                 if self.console_open {
-                                    theme::console_accent()
+                                    theme::text()
                                 } else {
                                     theme::text2()
                                 },
@@ -2189,32 +2175,26 @@ impl CaptureApp {
                             .flex()
                             .items_center()
                             .gap_1()
-                            .h(px(30.))
-                            .px(px(9.))
+                            .h(px(32.))
+                            .px(px(12.))
                             .rounded_lg()
                             .cursor_pointer()
                             .bg(if topmost {
-                                theme::accent_soft()
+                                theme::panel_alt()
                             } else {
                                 theme::panel()
                             })
                             .text_color(if topmost {
-                                theme::accent()
+                                theme::text()
                             } else {
                                 theme::text2()
                             })
-                            .hover(|s| {
-                                s.bg(if topmost {
-                                    theme::accent_soft_hover()
-                                } else {
-                                    theme::hover()
-                                })
-                            })
+                            .hover(|s| s.bg(theme::hover()))
                             .child(icon(
                                 if topmost { Icon::Pin } else { Icon::PinOff },
                                 15.,
                                 if topmost {
-                                    theme::accent()
+                                    theme::text()
                                 } else {
                                     theme::text2()
                                 },
@@ -2285,8 +2265,8 @@ impl CaptureApp {
             .flex_1()
             .min_w(px(0.))
             .h_full()
-            .p(px(18.))
-            .gap(px(12.))
+            .p(px(24.))
+            .gap(px(16.))
             .child(self.render_preview(window, cx))
             .child(self.render_controls(window, cx))
             .child(self.render_stats(window, cx))
@@ -2301,8 +2281,8 @@ fn input_box(input: &Entity<TextInput>, window: &Window, cx: &App) -> Div {
         .items_center()
         .w_full()
         .min_w(px(0.))
-        .h(px(32.))
-        .px(px(10.))
+        .h(px(36.))
+        .px(px(12.))
         .rounded_lg()
         .bg(if focused {
             theme::panel()
@@ -2313,7 +2293,7 @@ fn input_box(input: &Entity<TextInput>, window: &Window, cx: &App) -> Div {
         .border_color(if focused {
             theme::accent()
         } else {
-            theme::border()
+            theme::panel_alt()
         })
         .child(input.clone())
 }
@@ -2341,8 +2321,8 @@ fn input_box_dark(input: &Entity<TextInput>, window: &Window, cx: &App) -> Div {
         .items_center()
         .w_full()
         .min_w(px(0.))
-        .h(px(32.))
-        .px(px(10.))
+        .h(px(36.))
+        .px(px(12.))
         .rounded_lg()
         .bg(theme::console_bg())
         .border_1()
@@ -2367,7 +2347,7 @@ fn scrollbar_for(
 
 fn field_label(label: &'static str) -> Div {
     div()
-        .text_size(px(11.5))
+        .text_size(px(12.))
         .text_color(theme::text2())
         .font_weight(theme::WEIGHT_MEDIUM)
         .child(label)
@@ -2379,29 +2359,17 @@ fn card() -> Div {
         .flex_col()
         .w_full()
         .bg(theme::panel())
-        .border_1()
-        .border_color(theme::border())
         .rounded_xl()
-        .shadow_sm()
-        .p(px(15.))
-        .gap(px(11.))
+        .p(px(20.))
+        .gap(px(16.))
 }
 
-fn section_header(index: &'static str, title: &'static str, icon_kind: Icon) -> Div {
+fn section_header(title: &'static str, icon_kind: Icon) -> Div {
     div()
         .flex()
         .items_center()
-        .gap_2()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(26.))
-                .rounded_lg()
-                .bg(theme::accent_soft())
-                .child(icon(icon_kind, 14., theme::accent())),
-        )
+        .gap(px(8.))
+        .child(icon(icon_kind, 15., theme::text2()))
         .child(
             div()
                 .flex_1()
@@ -2409,13 +2377,6 @@ fn section_header(index: &'static str, title: &'static str, icon_kind: Icon) -> 
                 .font_weight(theme::WEIGHT_SEMI)
                 .text_color(theme::text())
                 .child(title),
-        )
-        .child(
-            div()
-                .text_size(px(10.5))
-                .font_weight(theme::WEIGHT_MEDIUM)
-                .text_color(theme::text3())
-                .child(index),
         )
 }
 
@@ -2431,15 +2392,9 @@ fn chip(
         .flex()
         .items_center()
         .justify_center()
-        .px(px(9.))
-        .h(px(27.))
-        .rounded_md()
-        .border_1()
-        .border_color(if active {
-            theme::accent_border()
-        } else {
-            theme::border()
-        })
+        .px(px(12.))
+        .h(px(32.))
+        .rounded_lg()
         .bg(if active {
             theme::accent_soft()
         } else {
@@ -2450,8 +2405,12 @@ fn chip(
         } else {
             theme::text2()
         })
-        .text_size(px(12.))
-        .when(active, |d| d.font_weight(theme::WEIGHT_SEMI))
+        .text_size(px(12.5))
+        .font_weight(if active {
+            theme::WEIGHT_SEMI
+        } else {
+            theme::WEIGHT_MEDIUM
+        })
         .cursor_pointer()
         .hover(|s| {
             s.bg(if active {
@@ -2501,16 +2460,12 @@ fn switch_row(
         .items_center()
         .justify_between()
         .gap_3()
-        .px(px(8.))
-        .py(px(8.))
+        .px(px(12.))
+        .py(px(12.))
         .rounded_lg()
         .cursor_pointer()
-        .bg(if on {
-            theme::accent_soft()
-        } else {
-            theme::panel_alt()
-        })
-        .hover(|s| s.opacity(0.92))
+        .bg(theme::panel_alt())
+        .hover(|s| s.bg(theme::hover()))
         .child(
             div()
                 .flex()
@@ -2537,11 +2492,11 @@ fn switch_row(
 }
 
 fn app_badge(kind: AppKind) -> Div {
-    let (label, fg, bg) = match kind {
-        AppKind::WeChat => ("微", theme::success(), theme::success_soft()),
-        AppKind::Feishu => ("飞", theme::accent(), theme::accent_soft()),
-        AppKind::QQ => ("Q", theme::warn(), theme::warn_soft()),
-        AppKind::Other => ("窗", theme::text2(), theme::panel_alt()),
+    let label = match kind {
+        AppKind::WeChat => "微",
+        AppKind::Feishu => "飞",
+        AppKind::QQ => "Q",
+        AppKind::Other => "窗",
     };
     div()
         .flex()
@@ -2550,10 +2505,10 @@ fn app_badge(kind: AppKind) -> Div {
         .flex_none()
         .size(px(28.))
         .rounded_lg()
-        .bg(bg)
-        .text_color(fg)
-        .font_weight(theme::WEIGHT_SEMI)
-        .text_size(px(12.5))
+        .bg(theme::panel_alt())
+        .text_color(theme::text2())
+        .font_weight(theme::WEIGHT_MEDIUM)
+        .text_size(px(12.))
         .child(label)
 }
 
@@ -2565,8 +2520,8 @@ fn activity_badge(icon_kind: Icon) -> Div {
         .flex_none()
         .size(px(28.))
         .rounded_lg()
-        .bg(theme::accent_soft())
-        .child(icon(icon_kind, 14., theme::accent()))
+        .bg(theme::panel_alt())
+        .child(icon(icon_kind, 14., theme::text2()))
 }
 
 fn rgba_to_render_image(image: &RgbaImage) -> Arc<RenderImage> {
@@ -2593,7 +2548,7 @@ impl CaptureApp {
             .w(px(SIDEBAR_WIDTH))
             .flex_none()
             .h_full()
-            .bg(theme::panel())
+            .bg(theme::bg())
             .border_r_1()
             .border_color(theme::border())
             .child(
@@ -2613,9 +2568,9 @@ impl CaptureApp {
                             .h_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.sidebar_scroll)
-                            .p(px(14.))
+                            .p(px(16.))
                             .pr(px(8.))
-                            .gap(px(12.))
+                            .gap(px(16.))
                             .child(self.render_capture_card(window, cx))
                             .child(self.render_export_card(cx))
                             .child(self.render_auto_card(window, cx))
@@ -2640,9 +2595,9 @@ impl CaptureApp {
                 div()
                     .flex()
                     .flex_col()
-                    .gap_1()
+                    .gap(px(8.))
                     .px(px(16.))
-                    .py(px(8.))
+                    .py(px(12.))
                     .border_t_1()
                     .border_color(theme::border())
                     .text_size(px(11.))
@@ -2662,14 +2617,12 @@ impl CaptureApp {
                                     .id("check-update-btn")
                                     .flex()
                                     .items_center()
-                                    .gap_1()
-                                    .px(px(8.))
-                                    .py(px(3.))
+                                    .gap(px(6.))
+                                    .h(px(28.))
+                                    .px(px(10.))
                                     .rounded_md()
-                                    .border_1()
-                                    .border_color(theme::border())
                                     .bg(theme::panel_alt())
-                                    .text_color(theme::accent())
+                                    .text_color(theme::text2())
                                     .cursor_pointer()
                                     .hover(|s| s.bg(theme::hover()))
                                     .child(if self.update_checking {
@@ -2715,11 +2668,9 @@ impl CaptureApp {
                                 .child(
                                     div()
                                         .id("update-open-release")
-                                        .px(px(8.))
-                                        .py(px(3.))
+                                        .h(px(28.))
+                                        .px(px(10.))
                                         .rounded_md()
-                                        .border_1()
-                                        .border_color(theme::border())
                                         .bg(theme::panel_alt())
                                         .text_color(theme::text2())
                                         .cursor_pointer()
@@ -2732,8 +2683,8 @@ impl CaptureApp {
                                 .child(
                                     div()
                                         .id("update-download")
-                                        .px(px(8.))
-                                        .py(px(3.))
+                                        .h(px(28.))
+                                        .px(px(10.))
                                         .rounded_md()
                                         .bg(theme::accent())
                                         .text_color(gpui::white())
@@ -2765,14 +2716,8 @@ impl CaptureApp {
                 .items_center()
                 .justify_center()
                 .gap(px(6.))
-                .h(px(46.))
+                .h(px(48.))
                 .rounded_lg()
-                .border_1()
-                .border_color(if active {
-                    theme::accent_border()
-                } else {
-                    theme::border()
-                })
                 .bg(if active {
                     theme::accent_soft()
                 } else {
@@ -2793,7 +2738,7 @@ impl CaptureApp {
                 })
                 .child(icon(
                     tab_mode.icon(),
-                    17.,
+                    16.,
                     if active {
                         theme::accent()
                     } else {
@@ -2804,18 +2749,22 @@ impl CaptureApp {
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(1.))
+                        .gap(px(2.))
                         .child(
                             div()
                                 .text_size(px(13.))
-                                .font_weight(theme::WEIGHT_SEMI)
+                                .font_weight(if active {
+                                    theme::WEIGHT_SEMI
+                                } else {
+                                    theme::WEIGHT_MEDIUM
+                                })
                                 .child(tab_mode.label()),
                         )
                         .child(
                             div()
-                                .text_size(px(10.))
+                                .text_size(px(11.))
                                 .text_color(if active {
-                                    theme::accent()
+                                    theme::text2()
                                 } else {
                                     theme::text3()
                                 })
@@ -2832,12 +2781,8 @@ impl CaptureApp {
         });
 
         let mut card_el = card()
-            .child(section_header(
-                SourceMode::from_source(&self.settings.source).index(),
-                "采集目标",
-                Icon::Target,
-            ))
-            .child(div().flex().w_full().gap(px(7.)).children(tab_elements));
+            .child(section_header("采集目标", Icon::Target))
+            .child(div().flex().w_full().gap(px(8.)).children(tab_elements));
 
         match mode {
             SourceMode::Window => {
@@ -2923,21 +2868,15 @@ impl CaptureApp {
                         .gap_2()
                         .w_full()
                         .px(px(8.))
-                        .py(px(7.))
+                        .py(px(8.))
                         .rounded_lg()
                         .cursor_pointer()
                         .bg(if selected {
-                            theme::accent_soft()
+                            theme::panel_alt()
                         } else {
                             theme::panel()
                         })
-                        .hover(|s| {
-                            s.bg(if selected {
-                                theme::accent_soft_hover()
-                            } else {
-                                theme::hover()
-                            })
-                        })
+                        .hover(|s| s.bg(theme::hover()))
                         .child(activity_badge(Icon::Window))
                         .child(
                             div()
@@ -3007,12 +2946,9 @@ impl CaptureApp {
                             .items_center()
                             .justify_center()
                             .flex_none()
-                            .h(px(32.))
-                            .px(px(10.))
+                            .size(px(32.))
                             .rounded_lg()
-                            .border_1()
-                            .border_color(theme::border())
-                            .bg(theme::panel())
+                            .bg(theme::panel_alt())
                             .cursor_pointer()
                             .text_color(theme::text2())
                             .text_size(px(12.))
@@ -3031,10 +2967,10 @@ impl CaptureApp {
                             .id("window-list")
                             .flex()
                             .flex_col()
-                            .gap(px(2.))
+                            .gap(px(4.))
                             .flex_1()
                             .min_w(px(0.))
-                            .max_h(px(196.))
+                            .max_h(px(200.))
                             .overflow_y_scroll()
                             .track_scroll(&self.window_list_scroll)
                             .occlude()
@@ -3402,11 +3338,10 @@ impl CaptureApp {
                             .justify_center()
                             .h(px(32.))
                             .rounded_lg()
-                            .border_1()
-                            .border_color(theme::border())
-                            .bg(theme::panel())
+                            .bg(theme::panel_alt())
                             .text_color(theme::text2())
                             .text_size(px(12.5))
+                            .font_weight(theme::WEIGHT_MEDIUM)
                             .cursor_pointer()
                             .hover(|s| s.bg(theme::hover()))
                             .child("填满所选屏幕")
@@ -3441,14 +3376,8 @@ impl CaptureApp {
                 .items_center()
                 .justify_center()
                 .gap(px(6.))
-                .h(px(36.))
+                .h(px(40.))
                 .rounded_lg()
-                .border_1()
-                .border_color(if active {
-                    theme::accent_border()
-                } else {
-                    theme::border()
-                })
                 .bg(if active {
                     theme::accent_soft()
                 } else {
@@ -3471,7 +3400,7 @@ impl CaptureApp {
                 })
                 .child(icon(
                     ic,
-                    16.,
+                    15.,
                     if active {
                         theme::accent()
                     } else {
@@ -3636,8 +3565,8 @@ impl CaptureApp {
         );
 
         card()
-            .child(section_header("02", "导出设置", Icon::Sliders))
-            .child(div().flex().w_full().gap(px(7.)).children(mode_tabs))
+            .child(section_header("导出设置", Icon::Sliders))
+            .child(div().flex().w_full().gap(px(8.)).children(mode_tabs))
             .children(content)
     }
 
@@ -3660,7 +3589,7 @@ impl CaptureApp {
             },
         );
         let mut card_el = card()
-            .child(section_header("03", "画面变化时自动截图", Icon::Sparkle))
+            .child(section_header("变化自动截图", Icon::Sparkle))
             .child(switch_row(
                 "auto-capture-toggle",
                 "启用变化自动截图",
@@ -3791,7 +3720,7 @@ impl CaptureApp {
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(7.))
+                        .gap(px(8.))
                         .child(
                             div()
                                 .flex()
@@ -3840,11 +3769,9 @@ impl CaptureApp {
                 )
                 .child(
                     div()
-                        .p(px(9.))
+                        .p(px(12.))
                         .rounded_lg()
                         .bg(theme::panel_alt())
-                        .border_1()
-                        .border_color(theme::border())
                         .text_size(px(11.5))
                         .text_color(theme::text2())
                         .line_height(px(18.))
@@ -3879,7 +3806,7 @@ impl CaptureApp {
         let enabled = self.settings.send_enabled;
         let dialog = self.dialog_input.clone();
         let mut card_el = card()
-            .child(section_header("04", "自动发送", Icon::Send))
+            .child(section_header("自动发送", Icon::Send))
             .child(switch_row(
                 "send-enable-toggle",
                 "自动发送截图 / 视频",
@@ -3936,21 +3863,15 @@ impl CaptureApp {
                         .gap_2()
                         .w_full()
                         .px(px(8.))
-                        .py(px(6.))
+                        .py(px(8.))
                         .rounded_lg()
                         .cursor_pointer()
                         .bg(if checked {
-                            theme::accent_soft()
+                            theme::panel_alt()
                         } else {
                             theme::panel()
                         })
-                        .hover(|s| {
-                            s.bg(if checked {
-                                theme::accent_soft_hover()
-                            } else {
-                                theme::hover()
-                            })
-                        })
+                        .hover(|s| s.bg(theme::hover()))
                         .child(
                             div()
                                 .flex()
@@ -4038,22 +3959,16 @@ impl CaptureApp {
                     .items_center()
                     .gap_2()
                     .w_full()
-                    .px(px(7.))
-                    .py(px(6.))
+                    .px(px(8.))
+                    .py(px(8.))
                     .rounded_lg()
                     .cursor_pointer()
                     .bg(if selected {
-                        theme::accent_soft()
+                        theme::panel_alt()
                     } else {
                         theme::panel()
                     })
-                    .hover(|s| {
-                        s.bg(if selected {
-                            theme::accent_soft_hover()
-                        } else {
-                            theme::hover()
-                        })
-                    })
+                    .hover(|s| s.bg(theme::hover()))
                     .child(
                         div()
                             .flex()
@@ -4152,18 +4067,16 @@ impl CaptureApp {
                             .id("send-window-list")
                             .flex()
                             .flex_col()
-                            .gap(px(2.))
+                            .gap(px(4.))
                             .flex_1()
                             .min_w(px(0.))
-                            .max_h(px(162.))
+                            .max_h(px(160.))
                             .overflow_y_scroll()
                             .track_scroll(&self.send_list_scroll)
                             .occlude()
-                            .p(px(3.))
-                            .pr(px(15.))
+                            .p(px(8.))
+                            .pr(px(20.))
                             .rounded_lg()
-                            .border_1()
-                            .border_color(theme::border())
                             .bg(theme::panel_alt())
                             .children(send_rows),
                     )
@@ -4271,18 +4184,16 @@ impl CaptureApp {
                                         .id("chat-target-list")
                                         .flex()
                                         .flex_col()
-                                        .gap(px(2.))
+                                        .gap(px(4.))
                                         .flex_1()
                                         .min_w(px(0.))
-                                        .max_h(px(138.))
+                                        .max_h(px(144.))
                                         .overflow_y_scroll()
                                         .track_scroll(&self.chat_list_scroll)
                                         .occlude()
-                                        .p(px(3.))
-                                        .pr(px(15.))
+                                        .p(px(8.))
+                                        .pr(px(20.))
                                         .rounded_lg()
-                                        .border_1()
-                                        .border_color(theme::border())
                                         .bg(theme::panel_alt())
                                         .children(chat_rows),
                                 )
@@ -4393,11 +4304,9 @@ impl CaptureApp {
                             .items_center()
                             .gap_1()
                             .h(px(32.))
-                            .px(px(10.))
+                            .px(px(12.))
                             .rounded_lg()
-                            .border_1()
-                            .border_color(theme::border())
-                            .bg(if self.latest_output.is_some() { theme::panel() } else { theme::panel_alt() })
+                            .bg(theme::panel_alt())
                             .text_size(px(12.))
                             .text_color(if self.latest_output.is_some() { theme::text() } else { theme::text3() })
                             .when(self.latest_output.is_some(), |d| d.cursor_pointer().hover(|s| s.bg(theme::hover())))
@@ -4418,8 +4327,8 @@ impl CaptureApp {
                 div()
                     .flex()
                     .items_start()
-                    .gap_2()
-                    .p(px(9.))
+                    .gap(px(8.))
+                    .p(px(12.))
                     .rounded_lg()
                     .bg(theme::warn_soft())
                     .child(icon(Icon::Shield, 15., theme::warn()))
@@ -4438,7 +4347,7 @@ impl CaptureApp {
 
     fn render_paths_card(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         card()
-            .child(section_header("05", "输出与工具", Icon::Folder))
+            .child(section_header("输出与工具", Icon::Folder))
             .child(
                 div()
                     .flex()
@@ -4458,11 +4367,9 @@ impl CaptureApp {
                                     .items_center()
                                     .justify_center()
                                     .flex_none()
-                                    .size(px(32.))
+                                    .size(px(36.))
                                     .rounded_lg()
-                                    .border_1()
-                                    .border_color(theme::border())
-                                    .bg(theme::panel())
+                                    .bg(theme::panel_alt())
                                     .cursor_pointer()
                                     .hover(|s| s.bg(theme::hover()))
                                     .child(icon(Icon::Folder, 15., theme::text2()))
@@ -4490,56 +4397,37 @@ impl CaptureApp {
 
 fn stat_card(
     icon_kind: Icon,
-    icon_bg: gpui::Rgba,
-    icon_fg: gpui::Rgba,
     label: &'static str,
     value: impl Into<SharedString>,
     value_color: gpui::Rgba,
 ) -> Div {
     div()
         .flex()
-        .items_center()
-        .gap(px(9.))
+        .flex_col()
+        .gap(px(8.))
         .flex_1()
         .min_w(px(0.))
-        .p(px(11.))
-        .rounded_xl()
-        .bg(theme::panel())
-        .border_1()
-        .border_color(theme::border())
-        .shadow_sm()
         .child(
             div()
                 .flex()
                 .items_center()
-                .justify_center()
-                .flex_none()
-                .size(px(32.))
-                .rounded_lg()
-                .bg(icon_bg)
-                .child(icon(icon_kind, 16., icon_fg)),
+                .gap(px(6.))
+                .child(icon(icon_kind, 14., theme::text3()))
+                .child(
+                    div()
+                        .text_size(px(11.5))
+                        .text_color(theme::text3())
+                        .child(label),
+                ),
         )
         .child(
             div()
-                .flex()
-                .flex_col()
-                .gap(px(1.))
-                .flex_1()
-                .min_w(px(0.))
-                .child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(theme::text2())
-                        .child(label),
-                )
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(15.5))
-                        .font_weight(theme::WEIGHT_SEMI)
-                        .text_color(value_color)
-                        .child(value.into()),
-                ),
+                .truncate()
+                .text_size(px(20.))
+                .font_weight(theme::WEIGHT_SEMI)
+                .text_color(value_color)
+                .font_features(theme::tabular_nums())
+                .child(value.into()),
         )
 }
 
@@ -4549,8 +4437,8 @@ fn preview_placeholder(icon_kind: Icon, title: &'static str, detail: String) -> 
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(7.))
-        .px(px(26.))
+        .gap(px(8.))
+        .px(px(24.))
         .child(icon(icon_kind, 30., theme::preview_muted()))
         .child(
             div()
@@ -4576,7 +4464,7 @@ impl CaptureApp {
             (theme::record_soft(), theme::danger())
         } else {
             match status_level {
-                LogLevel::Info => (theme::accent_soft(), theme::accent()),
+                LogLevel::Info => (theme::panel_alt(), theme::text2()),
                 LogLevel::Success => (theme::success_soft(), theme::success()),
                 LogLevel::Warn => (theme::warn_soft(), theme::warn()),
                 LogLevel::Error => (theme::danger_soft(), theme::danger()),
@@ -4656,26 +4544,23 @@ impl CaptureApp {
             .flex_1()
             .min_h(px(224.))
             .bg(theme::panel())
-            .border_1()
-            .border_color(theme::border())
             .rounded_xl()
-            .shadow_sm()
             .overflow_hidden()
             .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap_3()
-                    .h(px(44.))
-                    .px(px(16.))
+                    .gap(px(12.))
+                    .h(px(48.))
+                    .px(px(20.))
                     .border_b_1()
                     .border_color(theme::border())
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap_2()
+                            .gap(px(8.))
                             .flex_1()
                             .min_w(px(0.))
                             .child(icon(Icon::Eye, 16., theme::text2()))
@@ -4692,7 +4577,7 @@ impl CaptureApp {
                                 div()
                                     .truncate()
                                     .text_size(px(12.))
-                                    .text_color(theme::text2())
+                                    .text_color(theme::text3())
                                     .child(source_label),
                             ),
                     )
@@ -4702,12 +4587,12 @@ impl CaptureApp {
                             .items_center()
                             .gap(px(6.))
                             .flex_none()
-                            .h(px(26.))
+                            .h(px(24.))
                             .px(px(10.))
                             .rounded_full()
                             .bg(pill_bg)
                             .text_color(pill_fg)
-                            .text_size(px(12.))
+                            .text_size(px(11.5))
                             .font_weight(theme::WEIGHT_MEDIUM)
                             .child(div().size(px(7.)).rounded_full().bg(pill_fg))
                             .child(status_label),
@@ -4771,10 +4656,10 @@ impl CaptureApp {
                                 .flex()
                                 .items_center()
                                 .gap(px(6.))
-                                .px(px(10.))
-                                .py(px(5.))
+                                .px(px(12.))
+                                .py(px(6.))
                                 .rounded_full()
-                                .bg(rgba(0xEF4444F0))
+                                .bg(rgba(0xB91C1CE6))
                                 .text_color(gpui::white())
                                 .text_size(px(11.5))
                                 .font_weight(theme::WEIGHT_MEDIUM)
@@ -4792,14 +4677,13 @@ impl CaptureApp {
                                     .flex()
                                     .items_center()
                                     .gap(px(6.))
-                                    .px(px(10.))
-                                    .py(px(5.))
+                                    .px(px(12.))
+                                    .py(px(6.))
                                     .rounded_full()
-                                    .bg(rgba(0x0F172AD9))
-                                    .border_1()
-                                    .border_color(rgba(0xFFFFFF1F))
+                                    .bg(rgba(0x18181BE6))
                                     .text_color(theme::preview_text())
                                     .text_size(px(11.5))
+                                    .font_features(theme::tabular_nums())
                                     .child(icon(Icon::Bolt, 13., theme::preview_text()))
                                     .child(format!("画面变化 {:.2}%", diff)),
                             )
@@ -4814,12 +4698,10 @@ impl CaptureApp {
                                 .flex()
                                 .items_center()
                                 .gap(px(6.))
-                                .px(px(10.))
-                                .py(px(5.))
+                                .px(px(12.))
+                                .py(px(6.))
                                 .rounded_full()
-                                .bg(rgba(0x0F172AE6))
-                                .border_1()
-                                .border_color(rgba(0xFFFFFF1F))
+                                .bg(rgba(0x18181BE6))
                                 .text_color(theme::preview_text())
                                 .text_size(px(11.))
                                 .child(icon(Icon::Target, 12., theme::preview_text()))
@@ -4834,15 +4716,14 @@ impl CaptureApp {
                                 .right(px(12.))
                                 .flex()
                                 .items_center()
-                                .gap(px(5.))
-                                .px(px(9.))
+                                .gap(px(6.))
+                                .px(px(10.))
                                 .py(px(4.))
                                 .rounded_lg()
-                                .bg(rgba(0x0F172AE6))
-                                .border_1()
-                                .border_color(rgba(0xFFFFFF1F))
+                                .bg(rgba(0x18181BE6))
                                 .text_size(px(11.))
                                 .text_color(theme::preview_text())
+                                .font_features(theme::tabular_nums())
                                 .child(icon(Icon::Target, 12., theme::preview_text()))
                                 .child(format!("{w} × {h}")),
                         )
@@ -4903,15 +4784,12 @@ impl CaptureApp {
         div()
             .flex()
             .items_center()
-            .gap(px(11.))
+            .gap(px(12.))
             .w_full()
             .flex_none()
-            .p(px(12.))
+            .p(px(16.))
             .rounded_xl()
             .bg(theme::panel())
-            .border_1()
-            .border_color(theme::border())
-            .shadow_sm()
             .child(
                 div()
                     .id("primary-action")
@@ -4920,17 +4798,17 @@ impl CaptureApp {
                     .justify_center()
                     .gap(px(8.))
                     .flex_none()
-                    .h(px(44.))
+                    .h(px(40.))
                     .px(px(20.))
-                    .rounded_xl()
+                    .rounded_lg()
                     .bg(primary_bg)
                     .text_color(gpui::white())
-                    .text_size(px(15.))
+                    .text_size(px(14.))
                     .font_weight(theme::WEIGHT_SEMI)
                     .cursor_pointer()
                     .when(self.stopping, |d| d.opacity(0.78))
                     .hover(move |s| s.bg(primary_hover))
-                    .child(icon(primary_icon, 17., gpui::white()))
+                    .child(icon(primary_icon, 16., gpui::white()))
                     .child(primary_label)
                     .on_click(cx.listener(Self::on_primary_click)),
             )
@@ -4943,13 +4821,12 @@ impl CaptureApp {
                     .gap(px(6.))
                     .flex_none()
                     .h(px(40.))
-                    .px(px(12.))
-                    .rounded_xl()
-                    .border_1()
-                    .border_color(theme::border())
-                    .bg(theme::panel())
+                    .px(px(16.))
+                    .rounded_lg()
+                    .bg(theme::panel_alt())
                     .text_color(theme::text())
-                    .text_size(px(12.5))
+                    .text_size(px(13.))
+                    .font_weight(theme::WEIGHT_MEDIUM)
                     .cursor_pointer()
                     .hover(|s| s.bg(theme::hover()))
                     .child(icon(Icon::Folder, 15., theme::text2()))
@@ -4966,13 +4843,12 @@ impl CaptureApp {
                         .gap(px(6.))
                         .flex_none()
                         .h(px(40.))
-                        .px(px(12.))
-                        .rounded_xl()
-                        .border_1()
-                        .border_color(theme::border())
-                        .bg(theme::panel())
+                        .px(px(16.))
+                        .rounded_lg()
+                        .bg(theme::panel_alt())
                         .text_color(theme::text())
-                        .text_size(px(12.5))
+                        .text_size(px(13.))
+                        .font_weight(theme::WEIGHT_MEDIUM)
                         .cursor_pointer()
                         .hover(|s| s.bg(theme::hover()))
                         .child(icon(Icon::Camera, 15., theme::text2()))
@@ -4984,20 +4860,20 @@ impl CaptureApp {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(2.))
+                    .gap(px(4.))
                     .flex_1()
                     .min_w(px(0.))
                     .pl(px(4.))
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(px(11.5))
                             .text_color(theme::text3())
                             .child("当前任务"),
                     )
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(12.5))
+                            .text_size(px(13.))
                             .font_weight(theme::WEIGHT_MEDIUM)
                             .text_color(theme::text())
                             .child(core_session::source_label(&self.settings.source)),
@@ -5005,7 +4881,7 @@ impl CaptureApp {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(11.))
+                            .text_size(px(11.5))
                             .text_color(theme::text2())
                             .child(detail_text),
                     ),
@@ -5016,12 +4892,10 @@ impl CaptureApp {
                     .items_center()
                     .gap(px(6.))
                     .flex_none()
-                    .h(px(38.))
-                    .px(px(10.))
+                    .h(px(32.))
+                    .px(px(12.))
                     .rounded_lg()
                     .bg(theme::panel_alt())
-                    .border_1()
-                    .border_color(theme::border())
                     .text_color(if self.running || self.elapsed_ms > 0 {
                         theme::text()
                     } else {
@@ -5029,6 +4903,7 @@ impl CaptureApp {
                     })
                     .text_size(px(13.))
                     .font_weight(theme::WEIGHT_MEDIUM)
+                    .font_features(theme::tabular_nums())
                     .child(icon(Icon::Clock, 15., theme::text2()))
                     .child(format_elapsed(self.elapsed_ms)),
             )
@@ -5038,11 +4913,6 @@ impl CaptureApp {
         let diff_text = match self.last_diff_pct {
             Some(pct) => format!("{pct:.2}%"),
             None => "—".to_string(),
-        };
-        let diff_color = match self.last_diff_pct {
-            Some(pct) if pct > 0.0 && pct >= self.settings.change_threshold_pct => theme::success(),
-            Some(_) => theme::text(),
-            None => theme::text2(),
         };
         let send_text = if self.send_ok_count == 0 && self.send_fail_count == 0 {
             "—".to_string()
@@ -5054,59 +4924,56 @@ impl CaptureApp {
                 self.send_ok_count, self.send_fail_count
             )
         };
-        let send_color = if self.send_fail_count > 0 {
-            theme::danger()
-        } else if self.send_ok_count > 0 {
-            theme::success()
-        } else {
-            theme::text2()
-        };
-        let shots_color = if self.shots_this_session > 0 {
-            theme::text()
-        } else {
-            theme::text2()
-        };
 
         div()
             .flex()
-            .items_center()
-            .gap(px(10.))
+            .items_stretch()
             .w_full()
             .flex_none()
+            .px(px(20.))
+            .py(px(16.))
+            .gap(px(16.))
+            .rounded_xl()
+            .bg(theme::panel())
             .child(stat_card(
                 Icon::Camera,
-                theme::accent_soft(),
-                theme::accent(),
                 "本次截图",
                 self.shots_this_session.to_string(),
-                shots_color,
+                theme::text(),
             ))
+            .child(div().w(px(1.)).bg(theme::border()).my(px(4.)))
             .child(stat_card(
                 Icon::Bolt,
-                theme::success_soft(),
-                theme::success(),
                 "最近变化幅度",
                 diff_text,
-                diff_color,
-            ))
-            .child(stat_card(
-                Icon::Send,
-                theme::warn_soft(),
-                theme::warn(),
-                "自动发送",
-                send_text,
-                send_color,
-            ))
-            .child(stat_card(
-                Icon::Clock,
-                theme::panel_alt(),
-                theme::text2(),
-                "本次用时",
-                format_elapsed(self.elapsed_ms),
-                if self.running {
+                if self.last_diff_pct.is_some() {
                     theme::text()
                 } else {
-                    theme::text2()
+                    theme::text3()
+                },
+            ))
+            .child(div().w(px(1.)).bg(theme::border()).my(px(4.)))
+            .child(stat_card(
+                Icon::Send,
+                "自动发送",
+                send_text,
+                if self.send_fail_count > 0 {
+                    theme::danger()
+                } else if self.send_ok_count > 0 {
+                    theme::text()
+                } else {
+                    theme::text3()
+                },
+            ))
+            .child(div().w(px(1.)).bg(theme::border()).my(px(4.)))
+            .child(stat_card(
+                Icon::Clock,
+                "本次用时",
+                format_elapsed(self.elapsed_ms),
+                if self.running || self.elapsed_ms > 0 {
+                    theme::text()
+                } else {
+                    theme::text3()
                 },
             ))
     }
@@ -5127,7 +4994,7 @@ impl CaptureApp {
                     .flex()
                     .items_start()
                     .gap(px(8.))
-                    .py(px(4.))
+                    .py(px(6.))
                     .w_full()
                     .child(
                         div()
@@ -5141,6 +5008,8 @@ impl CaptureApp {
                         div()
                             .flex_none()
                             .w(px(56.))
+                            .font_family(theme::FONT_MONO)
+                            .font_features(theme::tabular_nums())
                             .text_size(px(11.))
                             .text_color(theme::text3())
                             .child(entry.time.clone()),
@@ -5149,8 +5018,8 @@ impl CaptureApp {
                         div()
                             .flex_1()
                             .min_w(px(0.))
-                            .text_size(px(12.))
-                            .line_height(px(18.))
+                            .text_size(px(12.5))
+                            .line_height(px(19.))
                             .text_color(color)
                             .child(entry.message.clone()),
                     )
@@ -5162,13 +5031,10 @@ impl CaptureApp {
             .flex()
             .flex_col()
             .w_full()
-            .h(px(158.))
+            .h(px(160.))
             .flex_none()
             .rounded_xl()
             .bg(theme::panel())
-            .border_1()
-            .border_color(theme::border())
-            .shadow_sm()
             .overflow_hidden()
             .child(
                 div()
@@ -5176,26 +5042,27 @@ impl CaptureApp {
                     .items_center()
                     .justify_between()
                     .flex_none()
-                    .h(px(36.))
-                    .px(px(15.))
+                    .h(px(40.))
+                    .px(px(20.))
                     .border_b_1()
                     .border_color(theme::border())
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(7.))
+                            .gap(px(8.))
                             .child(icon(Icon::Info, 15., theme::text2()))
                             .child(
                                 div()
-                                    .text_size(px(13.))
+                                    .text_size(px(13.5))
                                     .font_weight(theme::WEIGHT_SEMI)
                                     .text_color(theme::text())
                                     .child("运行日志"),
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .font_features(theme::tabular_nums())
+                                    .text_size(px(11.5))
                                     .text_color(theme::text3())
                                     .child(format!("最近 {} 条", self.logs.len())),
                             ),
@@ -5247,9 +5114,9 @@ impl CaptureApp {
                                 .overflow_y_scroll()
                                 .track_scroll(&self.log_scroll)
                                 .occlude()
-                                .px(px(13.))
-                                .pr(px(23.))
-                                .py(px(5.))
+                                .px(px(20.))
+                                .pr(px(28.))
+                                .py(px(8.))
                                 .children(log_rows),
                         )
                         .child(
@@ -5295,8 +5162,10 @@ impl CaptureApp {
                     .child(
                         div()
                             .flex_none()
-                            .w(px(52.))
-                            .text_size(px(10.5))
+                            .w(px(56.))
+                            .font_family(theme::FONT_MONO)
+                            .font_features(theme::tabular_nums())
+                            .text_size(px(11.))
                             .text_color(theme::console_muted())
                             .child(entry.time.clone()),
                     )
@@ -5371,14 +5240,15 @@ impl CaptureApp {
                                     .flex()
                                     .items_center()
                                     .gap(px(4.))
-                                    .px(px(7.))
-                                    .h(px(26.))
+                                    .px(px(8.))
+                                    .h(px(28.))
                                     .rounded_md()
                                     .cursor_pointer()
                                     .text_size(px(11.5))
                                     .text_color(theme::console_muted())
                                     .hover(|s| {
-                                        s.bg(gpui::rgb(0x17233B)).text_color(theme::console_text())
+                                        s.bg(theme::console_panel())
+                                            .text_color(theme::console_text())
                                     })
                                     .child(icon(Icon::Trash, 13., theme::console_muted()))
                                     .child("清空")
@@ -5393,10 +5263,10 @@ impl CaptureApp {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .size(px(26.))
+                                    .size(px(28.))
                                     .rounded_md()
                                     .cursor_pointer()
-                                    .hover(|s| s.bg(gpui::rgb(0x17233B)))
+                                    .hover(|s| s.bg(theme::console_panel()))
                                     .child(icon(Icon::Close, 14., theme::console_muted()))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.console_open = false;
@@ -5425,7 +5295,7 @@ impl CaptureApp {
                             .occlude()
                             .px(px(12.))
                             .pr(px(24.))
-                            .py(px(7.))
+                            .py(px(8.))
                             .children(console_rows),
                     )
                     .child(
