@@ -253,7 +253,7 @@ where
 
             if let Some(region) = selection {
                 let rect = image_region_bounds(fitted, image_width, image_height, region);
-                let dim = rgba(0x101827A6);
+                let dim = rgba(0x0F172A99);
                 if rect.top() > fitted.top() + px(0.5) {
                     window.paint_quad(fill(
                         Bounds::new(
@@ -293,7 +293,7 @@ where
                 window.paint_quad(quad(
                     rect,
                     px(2.0),
-                    rgba(0x2F56D62E),
+                    rgba(0x3B82F626),
                     px(2.0),
                     theme::accent(),
                     BorderStyle::Solid,
