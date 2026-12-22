@@ -1,6 +1,6 @@
 [package]
 name = "video-shot-assistant"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 description = "Snapshot · 视频截图助手 - 窗口/桌面/区域画面捕获、变化自动截图、导出与自动发送工具"
 build = "build.rs"
@@ -33,6 +33,7 @@ anyhow = "1"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_Networking_WinHttp",
     "Win32_System_Com",
     "Win32_System_DataExchange",
     "Win32_System_Memory",

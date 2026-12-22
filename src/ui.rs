@@ -22,7 +22,8 @@ use std::time::{Duration, Instant};
 use video_shot_assistant::{
     AppKind, AppSettings, ExportMode, ImageFormatKind, LogLevel, MonitorInfo, SendJob,
     SendTargetConfig, SessionEvent, ShotTrigger, SourceConfig, VideoFormatKind, WindowInfo,
-    config as core_config, export, send as core_send, session as core_session, winutil,
+    config as core_config, export, send as core_send, session as core_session,
+    update as core_update, winutil,
 };
 
 const APP_TITLE: &str = "Snapshot";
@@ -191,6 +192,9 @@ pub struct CaptureApp {
     last_window_id: Option<u32>,
     last_monitor_id: u32,
     send_show_all: bool,
+    update_checking: bool,
+    update_status: Option<String>,
+    update_info: Option<core_update::UpdateInfo>,
 }
 
 impl CaptureApp {
@@ -345,7 +349,7 @@ impl CaptureApp {
         let mut console_log = VecDeque::new();
         console_log.push_back(LogEntry::new(
             LogLevel::Info,
-            format!("{} 命令行窗口 v0.4.0", APP_TITLE),
+            format!("{} 命令行窗口 v{}", APP_TITLE, env!("CARGO_PKG_VERSION")),
         ));
         console_log.push_back(LogEntry::new(
             LogLevel::Info,
@@ -426,12 +430,16 @@ impl CaptureApp {
             last_window_id,
             last_monitor_id,
             send_show_all: false,
+            update_checking: false,
+            update_status: None,
+            update_info: None,
         };
 
         crate::preview::spawn_window_refresh(app.tx.clone());
         crate::preview::spawn_monitor_refresh(app.tx.clone());
         export::prewarm_embedded_ffmpeg();
         app.restart_preview(cx);
+        app.start_update_check(true, cx);
 
         cx.spawn(async move |this, cx| {
             loop {
@@ -1435,6 +1443,91 @@ impl CaptureApp {
         cx.notify();
     }
 
+    fn start_update_check(&mut self, automatic: bool, cx: &mut Context<Self>) {
+        if self.update_checking {
+            return;
+        }
+        self.update_checking = true;
+        self.update_status = Some("正在检查更新…".into());
+        if !automatic {
+            self.push_log(LogLevel::Info, "正在检查新版本…");
+        }
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            if automatic {
+                thread::sleep(Duration::from_millis(1_100));
+            }
+            let result = core_update::check_for_updates().map_err(|err| format!("{err:#}"));
+            let _ = tx.send(UiEvent::UpdateCheck(result));
+        });
+        cx.notify();
+    }
+
+    fn open_update_url(&mut self, release_page: bool, cx: &mut Context<Self>) {
+        let Some(info) = self.update_info.clone() else {
+            return;
+        };
+        let url = if release_page {
+            info.html_url.clone()
+        } else {
+            info.download_url
+                .clone()
+                .unwrap_or_else(|| info.html_url.clone())
+        };
+        if !url.starts_with("https://github.com/Luziboo-Code/Snapshot/") {
+            self.push_log(LogLevel::Error, format!("更新地址无效，已取消打开：{url}"));
+            cx.notify();
+            return;
+        }
+        use std::os::windows::process::CommandExt;
+        match std::process::Command::new("cmd")
+            .args(["/C", "start", "", &url])
+            .creation_flags(0x0800_0000)
+            .spawn()
+        {
+            Ok(_) => self.push_log(LogLevel::Info, format!("已打开新版本页面：{url}")),
+            Err(err) => self.push_log(LogLevel::Error, format!("打开更新页面失败：{err}")),
+        }
+        cx.notify();
+    }
+
+    fn handle_update_check(
+        &mut self,
+        result: Result<core_update::UpdateInfo, String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.update_checking = false;
+        match result {
+            Ok(info) => {
+                if info.has_update {
+                    let message = format!(
+                        "发现新版本 {}（当前 v{}）",
+                        info.latest_display, info.current
+                    );
+                    self.update_status = Some(format!("{message}，可前往下载"));
+                    self.update_info = Some(info);
+                    self.push_log(
+                        LogLevel::Success,
+                        format!("{message}，可点击左下角「下载新版」或查看发布说明"),
+                    );
+                } else {
+                    self.update_status = Some(format!("已是最新版本 {}", info.latest_display));
+                    self.update_info = None;
+                    self.push_log(
+                        LogLevel::Info,
+                        format!("当前已是最新版本：{}", info.latest_display),
+                    );
+                }
+            }
+            Err(err) => {
+                self.update_status = Some("检查更新失败，可稍后重试".into());
+                self.update_info = None;
+                self.push_log(LogLevel::Warn, format!("检查更新失败：{err}"));
+            }
+        }
+        cx.notify();
+    }
+
     fn clear_logs(&mut self, cx: &mut Context<Self>) {
         self.logs.clear();
         self.console_log.clear();
@@ -1504,6 +1597,7 @@ impl CaptureApp {
                     "  send                  发送最近一次截图 / 视频到已勾选目标",
                     "  pin [on|off]          切换或设置窗口置顶",
                     "  open                  打开输出目录",
+                    "  update                检查 GitHub 最新版本更新",
                     "  ffmpeg                查看内置 / 外部 FFmpeg 状态",
                     "  clear                 清空命令行输出",
                     "  close                 关闭命令行窗口",
@@ -1633,6 +1727,7 @@ impl CaptureApp {
                 _ => self.toggle_topmost(cx),
             },
             "open" => self.open_output_dir(cx),
+            "update" => self.start_update_check(false, cx),
             "ffmpeg" => {
                 let configured = Self::read_input(&self.ffmpeg_input, cx).trim().to_string();
                 let source_desc = if configured.is_empty() {
@@ -1762,6 +1857,9 @@ impl CaptureApp {
                             }
                         }
                     }
+                }
+                UiEvent::UpdateCheck(result) => {
+                    self.handle_update_check(result, cx);
                 }
                 UiEvent::ConsoleEnter => {
                     if self.console_open {
@@ -2541,15 +2639,113 @@ impl CaptureApp {
             .child(
                 div()
                     .flex()
-                    .items_center()
-                    .justify_between()
+                    .flex_col()
+                    .gap_1()
                     .px(px(16.))
-                    .h(px(34.))
+                    .py(px(8.))
                     .border_t_1()
                     .border_color(theme::border())
                     .text_size(px(11.))
                     .text_color(theme::text3())
-                    .child("版本 0.4.0  ·  所有设置会自动保存"),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(format!(
+                                "版本 {}  ·  所有设置会自动保存",
+                                env!("CARGO_PKG_VERSION")
+                            ))
+                            .child(
+                                div()
+                                    .id("check-update-btn")
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .px(px(8.))
+                                    .py(px(3.))
+                                    .rounded_md()
+                                    .border_1()
+                                    .border_color(theme::border())
+                                    .bg(theme::panel_alt())
+                                    .text_color(theme::accent())
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(theme::hover()))
+                                    .child(if self.update_checking {
+                                        "检查中…"
+                                    } else {
+                                        "检查更新"
+                                    })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.start_update_check(false, cx)
+                                    })),
+                            ),
+                    )
+                    .when_some(self.update_status.clone(), |d, status| {
+                        d.child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(if self.update_info.is_some() {
+                                    theme::success()
+                                } else {
+                                    theme::text2()
+                                })
+                                .child(status),
+                        )
+                    })
+                    .when_some(self.update_info.clone(), |d, info| {
+                        d.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .text_size(px(10.5))
+                                        .text_color(theme::text3())
+                                        .truncate()
+                                        .child(format!(
+                                            "当前 v{} → {}",
+                                            info.current, info.latest_display
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .id("update-open-release")
+                                        .px(px(8.))
+                                        .py(px(3.))
+                                        .rounded_md()
+                                        .border_1()
+                                        .border_color(theme::border())
+                                        .bg(theme::panel_alt())
+                                        .text_color(theme::text2())
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(theme::hover()))
+                                        .child("发布说明")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.open_update_url(true, cx)
+                                        })),
+                                )
+                                .child(
+                                    div()
+                                        .id("update-download")
+                                        .px(px(8.))
+                                        .py(px(3.))
+                                        .rounded_md()
+                                        .bg(theme::accent())
+                                        .text_color(gpui::white())
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(theme::accent_hover()))
+                                        .child("下载新版")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.open_update_url(false, cx)
+                                        })),
+                                ),
+                        )
+                    }),
             )
     }
 

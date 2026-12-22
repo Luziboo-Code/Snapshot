@@ -1,6 +1,8 @@
 use image::RgbaImage;
 use std::sync::Arc;
-use video_shot_assistant::{LogLevel, MonitorInfo, SendOutcome, SessionEvent, WindowInfo};
+use video_shot_assistant::{
+    LogLevel, MonitorInfo, SendOutcome, SessionEvent, UpdateInfo, WindowInfo,
+};
 
 pub enum UiEvent {
     Windows(Vec<WindowInfo>),
@@ -30,5 +32,6 @@ pub enum UiEvent {
         hwnd: i64,
         result: Result<Vec<String>, String>,
     },
+    UpdateCheck(Result<UpdateInfo, String>),
     ConsoleEnter,
 }

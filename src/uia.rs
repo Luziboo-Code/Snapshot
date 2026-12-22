@@ -7,8 +7,9 @@ use windows::Win32::System::Com::{
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationCondition, IUIAutomationElement, TreeScope_Children,
     TreeScope_Descendants, UIA_DataItemControlTypeId, UIA_DocumentControlTypeId,
-    UIA_GroupControlTypeId, UIA_ListControlTypeId, UIA_ListItemControlTypeId,
-    UIA_PaneControlTypeId, UIA_TextControlTypeId, UIA_TreeItemControlTypeId,
+    UIA_EditControlTypeId, UIA_GroupControlTypeId, UIA_ListControlTypeId,
+    UIA_ListItemControlTypeId, UIA_PaneControlTypeId, UIA_TextControlTypeId,
+    UIA_TreeItemControlTypeId,
 };
 
 struct ComGuard {
@@ -275,9 +276,81 @@ pub fn list_chat_targets(hwnd: isize) -> Result<Vec<String>> {
     }
 }
 
+pub fn message_input_point(hwnd: isize) -> Option<(i32, i32)> {
+    if hwnd == 0 || !crate::winutil::is_window(hwnd) {
+        return None;
+    }
+    let _com = ComGuard::new().ok()?;
+    unsafe {
+        let automation: IUIAutomation =
+            CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
+        let root = automation
+            .ElementFromHandle(HWND(hwnd as *mut c_void))
+            .ok()?;
+        let window_rect = root.CurrentBoundingRectangle().ok()?;
+        let window_width = (window_rect.right - window_rect.left).max(1);
+        let window_height = (window_rect.bottom - window_rect.top).max(1);
+        if window_width < 160 || window_height < 160 {
+            return None;
+        }
+        let condition = automation.CreateTrueCondition().ok()?;
+        let elements = root.FindAll(TreeScope_Descendants, &condition).ok()?;
+        let len = elements.Length().unwrap_or(0).clamp(0, 6000);
+        let min_width = (window_width * 16 / 100).max(90);
+        let min_height = 20;
+        let max_height = (window_height * 46 / 100).max(30);
+        let mut best: Option<(i64, i32, i32)> = None;
+        for index in 0..len {
+            let Ok(element) = elements.GetElement(index) else {
+                continue;
+            };
+            let Ok(control_type) = element.CurrentControlType() else {
+                continue;
+            };
+            if control_type != UIA_EditControlTypeId && control_type != UIA_DocumentControlTypeId {
+                continue;
+            }
+            let Ok(rect) = element.CurrentBoundingRectangle() else {
+                continue;
+            };
+            let width = rect.right - rect.left;
+            let height = rect.bottom - rect.top;
+            if width < min_width || height < min_height || height > max_height {
+                continue;
+            }
+            // Message editors sit in the lower-right area of chat windows; skip search boxes and headers.
+            if rect.top < window_rect.top + window_height * 50 / 100 {
+                continue;
+            }
+            if rect.left < window_rect.left + window_width * 28 / 100 {
+                continue;
+            }
+            if rect.right > window_rect.right + 8 || rect.bottom > window_rect.bottom + 8 {
+                continue;
+            }
+            let area = i64::from(width.max(0)) * i64::from(height.max(0));
+            let center_x = rect.left + width / 2;
+            let center_y = rect.top + height * 55 / 100;
+            if best
+                .as_ref()
+                .map(|(best_area, _, _)| area > *best_area)
+                .unwrap_or(true)
+            {
+                best = Some((area, center_x, center_y));
+            }
+        }
+        best.map(|(_, x, y)| (x, y))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_hwnd_has_no_message_input_point() {
+        assert_eq!(message_input_point(0), None);
+    }
 
     #[test]
     fn cleans_chat_names_and_filters_ui_noise() {

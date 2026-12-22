@@ -20,7 +20,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     HOT_KEY_MODIFIERS, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
     KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOUSEEVENTF_LEFTDOWN,
     MOUSEEVENTF_LEFTUP, MapVirtualKeyW, RegisterHotKey, SendInput, UnregisterHotKey, VIRTUAL_KEY,
-    VK_CONTROL, VK_F, VK_F9, VK_K, VK_MENU, VK_RETURN, VK_V, mouse_event,
+    VK_BACK, VK_CONTROL, VK_F, VK_F9, VK_K, VK_MENU, VK_RETURN, VK_V, mouse_event,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, EnumWindows, GA_ROOT, GetAncestor, GetForegroundWindow, GetWindowRect,
@@ -256,6 +256,20 @@ pub fn foreground_matches(hwnd: isize) -> bool {
     is_foreground_target(hwnd)
 }
 
+pub fn click_screen_point(x: i32, y: i32) -> Result<()> {
+    unsafe {
+        SetCursorPos(x, y).context("移动鼠标到目标窗口失败")?;
+    }
+    thread::sleep(Duration::from_millis(35));
+    unsafe {
+        mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+        thread::sleep(Duration::from_millis(45));
+        mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+    }
+    thread::sleep(Duration::from_millis(100));
+    Ok(())
+}
+
 pub fn click_window_fraction(hwnd: isize, fraction_x: f32, fraction_y: f32) -> Result<()> {
     if !is_window(hwnd) {
         bail!("目标窗口已关闭，无法点击输入区域");
@@ -269,17 +283,7 @@ pub fn click_window_fraction(hwnd: isize, fraction_x: f32, fraction_y: f32) -> R
     let height = (rect.bottom - rect.top).max(1);
     let x = rect.left + (width as f32 * fraction_x.clamp(0.0, 1.0)) as i32;
     let y = rect.top + (height as f32 * fraction_y.clamp(0.0, 1.0)) as i32;
-    unsafe {
-        SetCursorPos(x, y).context("移动鼠标到目标窗口失败")?;
-    }
-    thread::sleep(Duration::from_millis(35));
-    unsafe {
-        mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
-        thread::sleep(Duration::from_millis(45));
-        mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
-    }
-    thread::sleep(Duration::from_millis(100));
-    Ok(())
+    click_screen_point(x, y)
 }
 
 pub fn activate_window(hwnd: isize) -> Result<()> {
@@ -533,6 +537,10 @@ pub fn send_ctrl(key: VIRTUAL_KEY) -> Result<()> {
 
 pub fn send_enter() -> Result<()> {
     send_combo(&[], VK_RETURN)
+}
+
+pub fn send_backspace() {
+    send_key_tap(VK_BACK);
 }
 
 pub fn send_ctrl_a() -> Result<()> {
