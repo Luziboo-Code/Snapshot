@@ -1,5 +1,5 @@
 use crate::capture::{WindowCaptureAction, capture_source};
-use crate::config::{AppSettings, ExportMode, SourceConfig, timestamp_compact};
+use crate::config::{AppKind, AppSettings, ExportMode, SourceConfig, timestamp_compact};
 use crate::diff::{
     DEFAULT_CHANGE_TOLERANCE, FrameSignature, ImageRegion, frame_sharpness,
     is_significantly_sharper,
@@ -33,6 +33,38 @@ impl ShotTrigger {
             Self::AutoChange => "画面变化",
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PendingShotKind {
+    Initial,
+    Change,
+}
+
+struct PendingShot {
+    kind: PendingShotKind,
+    deadline: Instant,
+    deadline_logged: bool,
+}
+
+fn auto_send_image_delay_sec(settings: &AppSettings) -> u32 {
+    if !settings.send_enabled {
+        return 0;
+    }
+    let Some(target) = &settings.send_target else {
+        return 0;
+    };
+    let kind = match target.app_kind {
+        AppKind::Other => AppKind::from_window_names(&target.app_name, &target.title),
+        kind => kind,
+    };
+    match kind {
+        AppKind::WeChat => settings.send_delay_wechat_sec,
+        AppKind::QQ => settings.send_delay_qq_sec,
+        AppKind::Feishu => settings.send_delay_feishu_sec,
+        AppKind::Other => 0,
+    }
+    .min(120)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -520,12 +552,24 @@ fn run_auto_images(
 
     let interval = Duration::from_millis(settings.check_interval_ms.max(100));
     let min_shot_interval = Duration::from_millis(settings.min_shot_interval_ms);
+    let delay_sec = auto_send_image_delay_sec(settings);
+    let shot_delay = Duration::from_secs(u64::from(delay_sec));
+    if delay_sec > 0 {
+        log_event(
+            tx,
+            LogLevel::Info,
+            format!(
+                "已启用监测等待：{delay_sec} 秒（开始监测或检测到变化后先等待指定时间，等待结束后画面内容合适时立即截取并发送）"
+            ),
+        );
+    }
     let mut baseline: Option<FrameSignature> = None;
     let mut last_saved_at: Option<Instant> = None;
     let mut last_saved_path: Option<PathBuf> = None;
     let mut last_saved_sharpness: Option<f32> = None;
     let mut saved_paths = Vec::new();
     let mut shot_index = 0u32;
+    let mut pending_shot: Option<PendingShot> = None;
     let mut fail_count = 0u32;
     let mut had_success = false;
     let mut last_logged_error = String::new();
@@ -550,21 +594,118 @@ fn run_auto_images(
             Ok(frame) => {
                 fail_count = 0;
                 had_success = true;
+                let now = Instant::now();
                 let signature = FrameSignature::from_image_region(&frame, region);
                 let mut ratio = 0.0f32;
                 let mut saved_now = false;
 
-                if baseline.is_none() {
+                if let Some(mut pending) = pending_shot.take() {
+                    match pending.kind {
+                        PendingShotKind::Initial => {
+                            if now >= pending.deadline {
+                                shot_index = 1;
+                                log_event(
+                                    tx,
+                                    LogLevel::Info,
+                                    format!(
+                                        "已等待 {delay_sec} 秒，正在截取最新画面并立即发送第 1 张截图"
+                                    ),
+                                );
+                                if let Some(path) =
+                                    save_auto_shot(settings, &session_dir, &frame, 1, 0.0, true, "", tx)
+                                {
+                                    saved_paths.push(path.clone());
+                                    baseline = Some(signature);
+                                    last_saved_at = Some(now);
+                                    last_saved_path = Some(path);
+                                    last_saved_sharpness = Some(frame_sharpness(&frame, region));
+                                    saved_now = true;
+                                } else {
+                                    baseline = Some(signature);
+                                    pending_shot = Some(pending);
+                                }
+                            } else {
+                                baseline = Some(signature);
+                                pending_shot = Some(pending);
+                            }
+                        }
+                        PendingShotKind::Change => {
+                            let base = baseline.as_ref().expect("baseline initialized");
+                            ratio = base.change_ratio(&signature, DEFAULT_CHANGE_TOLERANCE);
+                            let suitable =
+                                ratio > 0.0 && ratio >= settings.change_threshold_pct;
+                            let deadline_reached = now >= pending.deadline;
+                            if deadline_reached && !suitable && !pending.deadline_logged {
+                                log_event(
+                                    tx,
+                                    LogLevel::Info,
+                                    format!(
+                                        "已等待 {delay_sec} 秒，当前画面尚未达到变化阈值（变化 {:.2}%）；将继续监测，出现合适画面后立即截取并发送",
+                                        ratio
+                                    ),
+                                );
+                                pending.deadline_logged = true;
+                            }
+                            if deadline_reached && suitable {
+                                shot_index += 1;
+                                log_event(
+                                    tx,
+                                    LogLevel::Info,
+                                    format!(
+                                        "已等待 {delay_sec} 秒且画面内容合适（变化 {:.2}%），立即截取并发送第 {shot_index} 张截图",
+                                        ratio
+                                    ),
+                                );
+                                if let Some(path) = save_auto_shot(
+                                    settings,
+                                    &session_dir,
+                                    &frame,
+                                    shot_index,
+                                    ratio,
+                                    false,
+                                    "",
+                                    tx,
+                                ) {
+                                    saved_paths.push(path.clone());
+                                    baseline = Some(signature);
+                                    last_saved_at = Some(now);
+                                    last_saved_path = Some(path);
+                                    last_saved_sharpness = Some(frame_sharpness(&frame, region));
+                                    saved_now = true;
+                                } else {
+                                    pending_shot = Some(pending);
+                                }
+                            } else {
+                                pending_shot = Some(pending);
+                            }
+                        }
+                    }
+                } else if baseline.is_none() {
                     baseline = Some(signature);
-                    shot_index = 1;
-                    if let Some(path) =
-                        save_auto_shot(settings, &session_dir, &frame, 1, 0.0, true, "", tx)
-                    {
-                        saved_paths.push(path.clone());
-                        last_saved_path = Some(path);
-                        last_saved_sharpness = Some(frame_sharpness(&frame, region));
-                        last_saved_at = Some(Instant::now());
-                        saved_now = true;
+                    if delay_sec > 0 {
+                        pending_shot = Some(PendingShot {
+                            kind: PendingShotKind::Initial,
+                            deadline: now + shot_delay,
+                            deadline_logged: false,
+                        });
+                        log_event(
+                            tx,
+                            LogLevel::Info,
+                            format!(
+                                "监测已开始：先等待 {delay_sec} 秒，等待结束后将截取最新画面并立即发送首张截图"
+                            ),
+                        );
+                    } else {
+                        shot_index = 1;
+                        if let Some(path) =
+                            save_auto_shot(settings, &session_dir, &frame, 1, 0.0, true, "", tx)
+                        {
+                            saved_paths.push(path.clone());
+                            last_saved_path = Some(path);
+                            last_saved_sharpness = Some(frame_sharpness(&frame, region));
+                            last_saved_at = Some(now);
+                            saved_now = true;
+                        }
                     }
                 } else {
                     let base = baseline.as_ref().expect("baseline initialized");
@@ -575,23 +716,39 @@ fn run_auto_images(
                         .unwrap_or(true);
 
                     if changed && cooldown_ok {
-                        shot_index += 1;
-                        if let Some(path) = save_auto_shot(
-                            settings,
-                            &session_dir,
-                            &frame,
-                            shot_index,
-                            ratio,
-                            false,
-                            "",
-                            tx,
-                        ) {
-                            saved_paths.push(path.clone());
-                            baseline = Some(signature);
-                            last_saved_at = Some(Instant::now());
-                            last_saved_path = Some(path);
-                            last_saved_sharpness = Some(frame_sharpness(&frame, region));
-                            saved_now = true;
+                        if delay_sec > 0 {
+                            pending_shot = Some(PendingShot {
+                                kind: PendingShotKind::Change,
+                                deadline: now + shot_delay,
+                                deadline_logged: false,
+                            });
+                            log_event(
+                                tx,
+                                LogLevel::Info,
+                                format!(
+                                    "检测到画面变化 {:.2}%，先等待 {delay_sec} 秒；等待期间持续监测最新画面，等待结束后画面内容合适时立即截取并发送",
+                                    ratio
+                                ),
+                            );
+                        } else {
+                            shot_index += 1;
+                            if let Some(path) = save_auto_shot(
+                                settings,
+                                &session_dir,
+                                &frame,
+                                shot_index,
+                                ratio,
+                                false,
+                                "",
+                                tx,
+                            ) {
+                                saved_paths.push(path.clone());
+                                baseline = Some(signature);
+                                last_saved_at = Some(now);
+                                last_saved_path = Some(path);
+                                last_saved_sharpness = Some(frame_sharpness(&frame, region));
+                                saved_now = true;
+                            }
                         }
                     } else if !changed
                         && cooldown_ok
@@ -611,7 +768,7 @@ fn run_auto_images(
                             )
                         {
                             baseline = Some(signature);
-                            last_saved_at = Some(Instant::now());
+                            last_saved_at = Some(now);
                             last_saved_sharpness = Some(new_sharpness);
                         }
                     }
@@ -833,6 +990,8 @@ fn run_video(
     }
 
     let region = settings.change_image_region();
+    let delay_sec = auto_send_image_delay_sec(settings);
+    let shot_delay = Duration::from_secs(u64::from(delay_sec));
     let mut baseline: Option<FrameSignature> = None;
     let mut last_auto_check = Instant::now();
     let mut last_saved_at: Option<Instant> = None;
@@ -841,6 +1000,7 @@ fn run_video(
     let mut last_preview_at: Option<Instant> = None;
     let mut last_progress_at = Instant::now();
     let mut shot_index = 0u32;
+    let mut pending_shot: Option<PendingShot> = None;
     let mut saved_paths: Vec<PathBuf> = Vec::new();
     let mut last_ratio = 0.0f32;
     let mut last_logged_capture_error = String::new();
@@ -849,21 +1009,36 @@ fn run_video(
 
     if settings.auto_capture {
         baseline = Some(FrameSignature::from_image_region(&last_frame, region));
-        shot_index = 1;
-        if let Some(path) = save_auto_shot(
-            settings,
-            &session_dir,
-            &last_frame,
-            1,
-            0.0,
-            true,
-            "录制中",
-            tx,
-        ) {
-            saved_paths.push(path.clone());
-            last_saved_at = Some(Instant::now());
-            last_saved_path = Some(path);
-            last_saved_sharpness = Some(frame_sharpness(&last_frame, region));
+        if delay_sec > 0 {
+            pending_shot = Some(PendingShot {
+                kind: PendingShotKind::Initial,
+                deadline: Instant::now() + shot_delay,
+                deadline_logged: false,
+            });
+            log_event(
+                tx,
+                LogLevel::Info,
+                format!(
+                    "录制中已开启自动截图：先等待 {delay_sec} 秒，等待结束后将截取最新画面并立即发送首张截图"
+                ),
+            );
+        } else {
+            shot_index = 1;
+            if let Some(path) = save_auto_shot(
+                settings,
+                &session_dir,
+                &last_frame,
+                1,
+                0.0,
+                true,
+                "录制中",
+                tx,
+            ) {
+                saved_paths.push(path.clone());
+                last_saved_at = Some(Instant::now());
+                last_saved_path = Some(path);
+                last_saved_sharpness = Some(frame_sharpness(&last_frame, region));
+            }
         }
     }
 
@@ -958,54 +1133,163 @@ fn run_video(
             && last_auto_check.elapsed() >= Duration::from_millis(settings.check_interval_ms)
         {
             last_auto_check = Instant::now();
+            let now = Instant::now();
             let signature = FrameSignature::from_image_region(&last_frame, region);
-            let ratio = baseline
+            let mut ratio = baseline
                 .as_ref()
                 .map(|base| base.change_ratio(&signature, DEFAULT_CHANGE_TOLERANCE))
                 .unwrap_or(0.0);
             last_ratio = ratio;
-            let cooldown_ok = last_saved_at
-                .map(|t| t.elapsed() >= Duration::from_millis(settings.min_shot_interval_ms))
-                .unwrap_or(true);
-            let changed =
-                ratio > 0.0 && ratio >= settings.change_threshold_pct && baseline.is_some();
-            if changed && cooldown_ok {
-                shot_index += 1;
-                if let Some(path) = save_auto_shot(
-                    settings,
-                    &session_dir,
-                    &last_frame,
-                    shot_index,
-                    ratio,
-                    false,
-                    "录制中",
-                    tx,
-                ) {
-                    saved_paths.push(path.clone());
-                    baseline = Some(signature);
-                    last_saved_at = Some(Instant::now());
-                    last_saved_path = Some(path);
-                    last_saved_sharpness = Some(frame_sharpness(&last_frame, region));
+
+            if let Some(mut pending) = pending_shot.take() {
+                match pending.kind {
+                    PendingShotKind::Initial => {
+                        if now >= pending.deadline {
+                            shot_index = 1;
+                            log_event(
+                                tx,
+                                LogLevel::Info,
+                                format!(
+                                    "已等待 {delay_sec} 秒，正在截取最新画面并立即发送第 1 张截图"
+                                ),
+                            );
+                            if let Some(path) = save_auto_shot(
+                                settings,
+                                &session_dir,
+                                &last_frame,
+                                1,
+                                0.0,
+                                true,
+                                "录制中",
+                                tx,
+                            ) {
+                                saved_paths.push(path.clone());
+                                baseline = Some(signature);
+                                last_saved_at = Some(now);
+                                last_saved_path = Some(path);
+                                last_saved_sharpness = Some(frame_sharpness(&last_frame, region));
+                            } else {
+                                baseline = Some(signature);
+                                pending_shot = Some(pending);
+                            }
+                        } else {
+                            baseline = Some(signature);
+                            pending_shot = Some(pending);
+                        }
+                    }
+                    PendingShotKind::Change => {
+                        ratio = baseline
+                            .as_ref()
+                            .map(|base| base.change_ratio(&signature, DEFAULT_CHANGE_TOLERANCE))
+                            .unwrap_or(0.0);
+                        last_ratio = ratio;
+                        let suitable = ratio > 0.0 && ratio >= settings.change_threshold_pct;
+                        let deadline_reached = now >= pending.deadline;
+                        if deadline_reached && !suitable && !pending.deadline_logged {
+                            log_event(
+                                tx,
+                                LogLevel::Info,
+                                format!(
+                                    "已等待 {delay_sec} 秒，当前画面尚未达到变化阈值（变化 {:.2}%）；将继续监测，出现合适画面后立即截取并发送",
+                                    ratio
+                                ),
+                            );
+                            pending.deadline_logged = true;
+                        }
+                        if deadline_reached && suitable {
+                            shot_index += 1;
+                            log_event(
+                                tx,
+                                LogLevel::Info,
+                                format!(
+                                    "已等待 {delay_sec} 秒且画面内容合适（变化 {:.2}%），立即截取并发送第 {shot_index} 张截图",
+                                    ratio
+                                ),
+                            );
+                            if let Some(path) = save_auto_shot(
+                                settings,
+                                &session_dir,
+                                &last_frame,
+                                shot_index,
+                                ratio,
+                                false,
+                                "录制中",
+                                tx,
+                            ) {
+                                saved_paths.push(path.clone());
+                                baseline = Some(signature);
+                                last_saved_at = Some(now);
+                                last_saved_path = Some(path);
+                                last_saved_sharpness = Some(frame_sharpness(&last_frame, region));
+                            } else {
+                                pending_shot = Some(pending);
+                            }
+                        } else {
+                            pending_shot = Some(pending);
+                        }
+                    }
                 }
-            } else if !changed
-                && cooldown_ok
-                && let (Some(path), Some(old_sharpness)) = (&last_saved_path, last_saved_sharpness)
-            {
-                let new_sharpness = frame_sharpness(&last_frame, region);
-                if is_significantly_sharper(old_sharpness, new_sharpness)
-                    && refresh_sharper_shot(
-                        settings,
-                        path,
-                        &last_frame,
-                        shot_index,
-                        old_sharpness,
-                        new_sharpness,
-                        tx,
-                    )
+            } else {
+                let cooldown_ok = last_saved_at
+                    .map(|t| t.elapsed() >= Duration::from_millis(settings.min_shot_interval_ms))
+                    .unwrap_or(true);
+                let changed =
+                    ratio > 0.0 && ratio >= settings.change_threshold_pct && baseline.is_some();
+                if changed && cooldown_ok {
+                    if delay_sec > 0 {
+                        pending_shot = Some(PendingShot {
+                            kind: PendingShotKind::Change,
+                            deadline: now + shot_delay,
+                            deadline_logged: false,
+                        });
+                        log_event(
+                            tx,
+                            LogLevel::Info,
+                            format!(
+                                "检测到画面变化 {:.2}%，先等待 {delay_sec} 秒；等待期间持续监测最新画面，等待结束后画面内容合适时立即截取并发送",
+                                ratio
+                            ),
+                        );
+                    } else {
+                        shot_index += 1;
+                        if let Some(path) = save_auto_shot(
+                            settings,
+                            &session_dir,
+                            &last_frame,
+                            shot_index,
+                            ratio,
+                            false,
+                            "录制中",
+                            tx,
+                        ) {
+                            saved_paths.push(path.clone());
+                            baseline = Some(signature);
+                            last_saved_at = Some(now);
+                            last_saved_path = Some(path);
+                            last_saved_sharpness = Some(frame_sharpness(&last_frame, region));
+                        }
+                    }
+                } else if !changed
+                    && cooldown_ok
+                    && let (Some(path), Some(old_sharpness)) =
+                        (&last_saved_path, last_saved_sharpness)
                 {
-                    baseline = Some(signature);
-                    last_saved_at = Some(Instant::now());
-                    last_saved_sharpness = Some(new_sharpness);
+                    let new_sharpness = frame_sharpness(&last_frame, region);
+                    if is_significantly_sharper(old_sharpness, new_sharpness)
+                        && refresh_sharper_shot(
+                            settings,
+                            path,
+                            &last_frame,
+                            shot_index,
+                            old_sharpness,
+                            new_sharpness,
+                            tx,
+                        )
+                    {
+                        baseline = Some(signature);
+                        last_saved_at = Some(now);
+                        last_saved_sharpness = Some(new_sharpness);
+                    }
                 }
             }
         }
@@ -1144,6 +1428,45 @@ mod tests {
             height: 480,
         });
         assert!(label.contains("640×480"));
+    }
+
+    #[test]
+    fn send_delay_applies_only_to_enabled_supported_targets() {
+        use crate::config::SendTargetConfig;
+
+        let mut settings = AppSettings::default();
+        settings.send_delay_wechat_sec = 4;
+        settings.send_delay_qq_sec = 5;
+        settings.send_delay_feishu_sec = 6;
+        assert_eq!(auto_send_image_delay_sec(&settings), 0);
+
+        settings.send_enabled = true;
+        assert_eq!(auto_send_image_delay_sec(&settings), 0);
+
+        let target = |app_kind: AppKind| SendTargetConfig {
+            hwnd: 1,
+            title: "飞书".into(),
+            app_name: "Feishu.exe".into(),
+            app_kind,
+        };
+        settings.send_target = Some(target(AppKind::Feishu));
+        assert_eq!(auto_send_image_delay_sec(&settings), 6);
+
+        settings.send_target = Some(target(AppKind::QQ));
+        assert_eq!(auto_send_image_delay_sec(&settings), 5);
+
+        settings.send_target = Some(target(AppKind::WeChat));
+        assert_eq!(auto_send_image_delay_sec(&settings), 4);
+
+        settings.send_target = Some(target(AppKind::Other));
+        assert_eq!(auto_send_image_delay_sec(&settings), 6);
+
+        settings.send_enabled = false;
+        assert_eq!(auto_send_image_delay_sec(&settings), 0);
+
+        settings.send_enabled = true;
+        settings.send_delay_feishu_sec = 999;
+        assert_eq!(auto_send_image_delay_sec(&settings), 120);
     }
 
     #[test]

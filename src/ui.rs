@@ -1307,43 +1307,6 @@ impl CaptureApp {
             .unwrap_or_default()
             .to_string_lossy()
             .to_string();
-        let kind = if target.app_kind == AppKind::Other {
-            AppKind::from_window_names(&target.app_name, &target.title)
-        } else {
-            target.app_kind
-        };
-        let delay_sec = if winutil::is_image_path(&path) {
-            match kind {
-                AppKind::WeChat => parse_delay_sec(&Self::read_input(&self.wechat_delay_input, cx)),
-                AppKind::QQ => parse_delay_sec(&Self::read_input(&self.qq_delay_input, cx)),
-                AppKind::Feishu => parse_delay_sec(&Self::read_input(&self.feishu_delay_input, cx)),
-                _ => 0,
-            }
-        } else {
-            0
-        };
-        if delay_sec > 0 {
-            let send_tx = self.send_tx.clone();
-            let log_tx = self.tx.clone();
-            let delayed_job = job.clone();
-            let delayed_name = file_name.clone();
-            thread::spawn(move || {
-                thread::sleep(Duration::from_secs(u64::from(delay_sec)));
-                if send_tx.send(delayed_job).is_err() {
-                    let _ = log_tx.send(UiEvent::Notice {
-                        level: LogLevel::Error,
-                        message: format!("延迟发送队列不可用，无法发送：{delayed_name}"),
-                    });
-                }
-            });
-            self.push_log(
-                LogLevel::Info,
-                format!(
-                    "已加入延迟发送队列：{file_name}（等待 {delay_sec} 秒后发送；期间更清晰的画面会覆盖该截图）"
-                ),
-            );
-            return;
-        }
         match self.send_tx.send(job) {
             Ok(()) => {
                 self.push_log(
@@ -4348,7 +4311,7 @@ impl CaptureApp {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(field_label("发送前延迟（秒，仅微信 / QQ / 飞书图片）"))
+                    .child(field_label("监测等待（秒，微信 / QQ / 飞书自动发送图片）"))
                     .child(
                         div()
                             .flex()
@@ -4377,7 +4340,7 @@ impl CaptureApp {
                             .text_size(px(11.))
                             .text_color(theme::text2())
                             .line_height(px(17.))
-                            .child("用于等待网络图片加载清晰：延迟期间若同一内容出现更清晰画面，会自动覆盖最近截图；延迟结束后再发送该文件，从而发出最清晰版本。0 表示立即发送。"),
+                            .child("用于监测自动截图：开始监测或检测到画面变化后先等待设定秒数，让图片 / 动态内容加载完整；等待期间持续监测最新画面，等待结束后一旦截取到达到变化阈值的合适内容，就立即截图并发送（截图后不再等待）。0 表示立即截取并发送；仅对微信 / QQ / 飞书图片生效。"),
                     ),
             )
             .child(
