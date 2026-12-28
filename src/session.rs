@@ -1,7 +1,7 @@
 use crate::capture::{WindowCaptureAction, capture_source};
 use crate::config::{AppKind, AppSettings, ExportMode, SourceConfig, timestamp_compact};
 use crate::diff::{
-    DEFAULT_CHANGE_TOLERANCE, FrameSignature, ImageRegion, frame_sharpness,
+    DEFAULT_CHANGE_TOLERANCE, FrameSignature, ImageRegion, MIN_ADDED_CONTENT_PCT, frame_sharpness,
     is_significantly_sharper,
 };
 use crate::export::{
@@ -90,6 +90,11 @@ pub enum SessionEvent {
         path: PathBuf,
         index: u32,
         trigger: ShotTrigger,
+        diff_pct: f32,
+    },
+    ShotUpdated {
+        path: PathBuf,
+        index: u32,
         diff_pct: f32,
     },
     VideoProgress {
@@ -459,6 +464,47 @@ fn refresh_sharper_shot(
     }
 }
 
+fn added_content_for_replace(
+    baseline: &FrameSignature,
+    candidate: &FrameSignature,
+    has_saved_shot: bool,
+) -> Option<f32> {
+    if !has_saved_shot {
+        return None;
+    }
+    baseline
+        .added_content_ratio(candidate, DEFAULT_CHANGE_TOLERANCE)
+        .filter(|added| *added >= MIN_ADDED_CONTENT_PCT)
+}
+
+fn refresh_more_complete_shot(
+    settings: &AppSettings,
+    path: &Path,
+    frame: &RgbaImage,
+    index: u32,
+    added_pct: f32,
+    tx: &Sender<SessionEvent>,
+) -> bool {
+    match export_image(frame, path, settings.image_format, settings.image_quality) {
+        Ok(()) => {
+            log_event(
+                tx,
+                LogLevel::Success,
+                format!(
+                    "画面内容有新增，结果更完整（新增区域 {:.2}%），已用包含前序画面的更完整结果替换第 {index} 张截图：{}",
+                    added_pct,
+                    path.file_name().unwrap_or_default().to_string_lossy()
+                ),
+            );
+            true
+        }
+        Err(err) => {
+            log_event(tx, LogLevel::Error, format!("更新更完整截图失败：{err:#}"));
+            false
+        }
+    }
+}
+
 fn save_auto_shot(
     settings: &AppSettings,
     session_dir: &Path,
@@ -632,10 +678,19 @@ fn run_auto_images(
                         PendingShotKind::Change => {
                             let base = baseline.as_ref().expect("baseline initialized");
                             ratio = base.change_ratio(&signature, DEFAULT_CHANGE_TOLERANCE);
+                            let added_complete = added_content_for_replace(
+                                base,
+                                &signature,
+                                last_saved_path.is_some(),
+                            );
                             let suitable =
                                 ratio > 0.0 && ratio >= settings.change_threshold_pct;
                             let deadline_reached = now >= pending.deadline;
-                            if deadline_reached && !suitable && !pending.deadline_logged {
+                            if deadline_reached
+                                && added_complete.is_none()
+                                && !suitable
+                                && !pending.deadline_logged
+                            {
                                 log_event(
                                     tx,
                                     LogLevel::Info,
@@ -646,7 +701,42 @@ fn run_auto_images(
                                 );
                                 pending.deadline_logged = true;
                             }
-                            if deadline_reached && suitable {
+                            if deadline_reached && added_complete.is_some() {
+                                let added_pct = added_complete.expect("checked above");
+                                let path = last_saved_path
+                                    .clone()
+                                    .expect("saved path exists for completeness update");
+                                log_event(
+                                    tx,
+                                    LogLevel::Info,
+                                    format!(
+                                        "已等待 {delay_sec} 秒，画面内容有新增（更完整，新增 {:.2}%），立即用更完整画面替换第 {shot_index} 张截图并发送更新结果",
+                                        added_pct
+                                    ),
+                                );
+                                if refresh_more_complete_shot(
+                                    settings,
+                                    &path,
+                                    &frame,
+                                    shot_index,
+                                    added_pct,
+                                    tx,
+                                ) {
+                                    baseline = Some(signature);
+                                    last_saved_at = Some(now);
+                                    last_saved_sharpness = Some(frame_sharpness(&frame, region));
+                                    send_event(
+                                        tx,
+                                        SessionEvent::ShotUpdated {
+                                            path,
+                                            index: shot_index,
+                                            diff_pct: ratio,
+                                        },
+                                    );
+                                } else {
+                                    pending_shot = Some(pending);
+                                }
+                            } else if deadline_reached && suitable {
                                 shot_index += 1;
                                 log_event(
                                     tx,
@@ -715,61 +805,101 @@ fn run_auto_images(
                         .map(|t| t.elapsed() >= min_shot_interval)
                         .unwrap_or(true);
 
-                    if changed && cooldown_ok {
-                        if delay_sec > 0 {
-                            pending_shot = Some(PendingShot {
-                                kind: PendingShotKind::Change,
-                                deadline: now + shot_delay,
-                                deadline_logged: false,
-                            });
-                            log_event(
-                                tx,
-                                LogLevel::Info,
-                                format!(
-                                    "检测到画面变化 {:.2}%，先等待 {delay_sec} 秒；等待期间持续监测最新画面，等待结束后画面内容合适时立即截取并发送",
-                                    ratio
-                                ),
-                            );
-                        } else {
-                            shot_index += 1;
-                            if let Some(path) = save_auto_shot(
-                                settings,
-                                &session_dir,
-                                &frame,
-                                shot_index,
-                                ratio,
-                                false,
-                                "",
-                                tx,
-                            ) {
-                                saved_paths.push(path.clone());
+                    if cooldown_ok {
+                        let added_complete = added_content_for_replace(
+                            base,
+                            &signature,
+                            last_saved_path.is_some(),
+                        );
+                        if added_complete.is_some() || changed {
+                            if delay_sec > 0 {
+                                pending_shot = Some(PendingShot {
+                                    kind: PendingShotKind::Change,
+                                    deadline: now + shot_delay,
+                                    deadline_logged: false,
+                                });
+                                let reason = match added_complete {
+                                    Some(added_pct) => format!(
+                                        "检测到画面内容有新增（更完整，新增 {:.2}%），先等待 {delay_sec} 秒；等待期间持续监测最新画面，等待结束后内容合适时立即用更完整结果替换并发送",
+                                        added_pct
+                                    ),
+                                    None => format!(
+                                        "检测到画面变化 {:.2}%，先等待 {delay_sec} 秒；等待期间持续监测最新画面，等待结束后画面内容合适时立即截取并发送",
+                                        ratio
+                                    ),
+                                };
+                                log_event(tx, LogLevel::Info, reason);
+                            } else if let Some(added_pct) = added_complete {
+                                let path = last_saved_path
+                                    .clone()
+                                    .expect("saved path exists for completeness update");
+                                log_event(
+                                    tx,
+                                    LogLevel::Info,
+                                    format!(
+                                        "画面内容有新增（更完整，新增 {:.2}%），立即用更完整画面替换第 {shot_index} 张截图并发送更新结果",
+                                        added_pct
+                                    ),
+                                );
+                                if refresh_more_complete_shot(
+                                    settings,
+                                    &path,
+                                    &frame,
+                                    shot_index,
+                                    added_pct,
+                                    tx,
+                                ) {
+                                    baseline = Some(signature);
+                                    last_saved_at = Some(now);
+                                    last_saved_sharpness = Some(frame_sharpness(&frame, region));
+                                    send_event(
+                                        tx,
+                                        SessionEvent::ShotUpdated {
+                                            path,
+                                            index: shot_index,
+                                            diff_pct: ratio,
+                                        },
+                                    );
+                                }
+                            } else {
+                                shot_index += 1;
+                                if let Some(path) = save_auto_shot(
+                                    settings,
+                                    &session_dir,
+                                    &frame,
+                                    shot_index,
+                                    ratio,
+                                    false,
+                                    "",
+                                    tx,
+                                ) {
+                                    saved_paths.push(path.clone());
+                                    baseline = Some(signature);
+                                    last_saved_at = Some(now);
+                                    last_saved_path = Some(path);
+                                    last_saved_sharpness = Some(frame_sharpness(&frame, region));
+                                    saved_now = true;
+                                }
+                            }
+                        } else if let (Some(path), Some(old_sharpness)) =
+                            (&last_saved_path, last_saved_sharpness)
+                        {
+                            let new_sharpness = frame_sharpness(&frame, region);
+                            if is_significantly_sharper(old_sharpness, new_sharpness)
+                                && refresh_sharper_shot(
+                                    settings,
+                                    path,
+                                    &frame,
+                                    shot_index,
+                                    old_sharpness,
+                                    new_sharpness,
+                                    tx,
+                                )
+                            {
                                 baseline = Some(signature);
                                 last_saved_at = Some(now);
-                                last_saved_path = Some(path);
-                                last_saved_sharpness = Some(frame_sharpness(&frame, region));
-                                saved_now = true;
+                                last_saved_sharpness = Some(new_sharpness);
                             }
-                        }
-                    } else if !changed
-                        && cooldown_ok
-                        && let (Some(path), Some(old_sharpness)) =
-                            (&last_saved_path, last_saved_sharpness)
-                    {
-                        let new_sharpness = frame_sharpness(&frame, region);
-                        if is_significantly_sharper(old_sharpness, new_sharpness)
-                            && refresh_sharper_shot(
-                                settings,
-                                path,
-                                &frame,
-                                shot_index,
-                                old_sharpness,
-                                new_sharpness,
-                                tx,
-                            )
-                        {
-                            baseline = Some(signature);
-                            last_saved_at = Some(now);
-                            last_saved_sharpness = Some(new_sharpness);
                         }
                     }
                 }
@@ -1183,9 +1313,20 @@ fn run_video(
                             .map(|base| base.change_ratio(&signature, DEFAULT_CHANGE_TOLERANCE))
                             .unwrap_or(0.0);
                         last_ratio = ratio;
+                        let added_complete = baseline.as_ref().and_then(|base| {
+                            added_content_for_replace(
+                                base,
+                                &signature,
+                                last_saved_path.is_some(),
+                            )
+                        });
                         let suitable = ratio > 0.0 && ratio >= settings.change_threshold_pct;
                         let deadline_reached = now >= pending.deadline;
-                        if deadline_reached && !suitable && !pending.deadline_logged {
+                        if deadline_reached
+                            && added_complete.is_none()
+                            && !suitable
+                            && !pending.deadline_logged
+                        {
                             log_event(
                                 tx,
                                 LogLevel::Info,
@@ -1196,7 +1337,42 @@ fn run_video(
                             );
                             pending.deadline_logged = true;
                         }
-                        if deadline_reached && suitable {
+                        if deadline_reached && added_complete.is_some() {
+                            let added_pct = added_complete.expect("checked above");
+                            let path = last_saved_path
+                                .clone()
+                                .expect("saved path exists for completeness update");
+                            log_event(
+                                tx,
+                                LogLevel::Info,
+                                format!(
+                                    "已等待 {delay_sec} 秒，画面内容有新增（更完整，新增 {:.2}%），立即用更完整画面替换第 {shot_index} 张截图并发送更新结果",
+                                    added_pct
+                                ),
+                            );
+                            if refresh_more_complete_shot(
+                                settings,
+                                &path,
+                                &last_frame,
+                                shot_index,
+                                added_pct,
+                                tx,
+                            ) {
+                                baseline = Some(signature);
+                                last_saved_at = Some(now);
+                                last_saved_sharpness = Some(frame_sharpness(&last_frame, region));
+                                send_event(
+                                    tx,
+                                    SessionEvent::ShotUpdated {
+                                        path,
+                                        index: shot_index,
+                                        diff_pct: ratio,
+                                    },
+                                );
+                            } else {
+                                pending_shot = Some(pending);
+                            }
+                        } else if deadline_reached && suitable {
                             shot_index += 1;
                             log_event(
                                 tx,
@@ -1235,60 +1411,102 @@ fn run_video(
                     .unwrap_or(true);
                 let changed =
                     ratio > 0.0 && ratio >= settings.change_threshold_pct && baseline.is_some();
-                if changed && cooldown_ok {
-                    if delay_sec > 0 {
-                        pending_shot = Some(PendingShot {
-                            kind: PendingShotKind::Change,
-                            deadline: now + shot_delay,
-                            deadline_logged: false,
-                        });
-                        log_event(
-                            tx,
-                            LogLevel::Info,
-                            format!(
-                                "检测到画面变化 {:.2}%，先等待 {delay_sec} 秒；等待期间持续监测最新画面，等待结束后画面内容合适时立即截取并发送",
-                                ratio
-                            ),
-                        );
-                    } else {
-                        shot_index += 1;
-                        if let Some(path) = save_auto_shot(
-                            settings,
-                            &session_dir,
-                            &last_frame,
-                            shot_index,
-                            ratio,
-                            false,
-                            "录制中",
-                            tx,
-                        ) {
-                            saved_paths.push(path.clone());
+                if cooldown_ok {
+                    let added_complete = baseline.as_ref().and_then(|base| {
+                        added_content_for_replace(
+                            base,
+                            &signature,
+                            last_saved_path.is_some(),
+                        )
+                    });
+                    if added_complete.is_some() || changed {
+                        if delay_sec > 0 {
+                            pending_shot = Some(PendingShot {
+                                kind: PendingShotKind::Change,
+                                deadline: now + shot_delay,
+                                deadline_logged: false,
+                            });
+                            let reason = match added_complete {
+                                Some(added_pct) => format!(
+                                    "检测到画面内容有新增（更完整，新增 {:.2}%），先等待 {delay_sec} 秒；等待期间持续监测最新画面，等待结束后内容合适时立即用更完整结果替换并发送",
+                                    added_pct
+                                ),
+                                None => format!(
+                                    "检测到画面变化 {:.2}%，先等待 {delay_sec} 秒；等待期间持续监测最新画面，等待结束后画面内容合适时立即截取并发送",
+                                    ratio
+                                ),
+                            };
+                            log_event(tx, LogLevel::Info, reason);
+                        } else if let Some(added_pct) = added_complete {
+                            let path = last_saved_path
+                                .clone()
+                                .expect("saved path exists for completeness update");
+                            log_event(
+                                tx,
+                                LogLevel::Info,
+                                format!(
+                                    "画面内容有新增（更完整，新增 {:.2}%），立即用更完整画面替换第 {shot_index} 张截图并发送更新结果",
+                                    added_pct
+                                ),
+                            );
+                            if refresh_more_complete_shot(
+                                settings,
+                                &path,
+                                &last_frame,
+                                shot_index,
+                                added_pct,
+                                tx,
+                            ) {
+                                baseline = Some(signature);
+                                last_saved_at = Some(now);
+                                last_saved_sharpness = Some(frame_sharpness(&last_frame, region));
+                                send_event(
+                                    tx,
+                                    SessionEvent::ShotUpdated {
+                                        path,
+                                        index: shot_index,
+                                        diff_pct: ratio,
+                                    },
+                                );
+                            }
+                        } else {
+                            shot_index += 1;
+                            if let Some(path) = save_auto_shot(
+                                settings,
+                                &session_dir,
+                                &last_frame,
+                                shot_index,
+                                ratio,
+                                false,
+                                "录制中",
+                                tx,
+                            ) {
+                                saved_paths.push(path.clone());
+                                baseline = Some(signature);
+                                last_saved_at = Some(now);
+                                last_saved_path = Some(path);
+                                last_saved_sharpness = Some(frame_sharpness(&last_frame, region));
+                            }
+                        }
+                    } else if let (Some(path), Some(old_sharpness)) =
+                        (&last_saved_path, last_saved_sharpness)
+                    {
+                        let new_sharpness = frame_sharpness(&last_frame, region);
+                        if is_significantly_sharper(old_sharpness, new_sharpness)
+                            && refresh_sharper_shot(
+                                settings,
+                                path,
+                                &last_frame,
+                                shot_index,
+                                old_sharpness,
+                                new_sharpness,
+                                tx,
+                            )
+                        {
                             baseline = Some(signature);
                             last_saved_at = Some(now);
-                            last_saved_path = Some(path);
-                            last_saved_sharpness = Some(frame_sharpness(&last_frame, region));
+                            last_saved_sharpness = Some(new_sharpness);
                         }
-                    }
-                } else if !changed
-                    && cooldown_ok
-                    && let (Some(path), Some(old_sharpness)) =
-                        (&last_saved_path, last_saved_sharpness)
-                {
-                    let new_sharpness = frame_sharpness(&last_frame, region);
-                    if is_significantly_sharper(old_sharpness, new_sharpness)
-                        && refresh_sharper_shot(
-                            settings,
-                            path,
-                            &last_frame,
-                            shot_index,
-                            old_sharpness,
-                            new_sharpness,
-                            tx,
-                        )
-                    {
-                        baseline = Some(signature);
-                        last_saved_at = Some(now);
-                        last_saved_sharpness = Some(new_sharpness);
                     }
                 }
             }

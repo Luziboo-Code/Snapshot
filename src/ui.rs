@@ -1962,6 +1962,17 @@ impl CaptureApp {
                 self.status_level = LogLevel::Success;
                 self.auto_send_if_enabled(path, cx);
             }
+            SessionEvent::ShotUpdated {
+                path,
+                index,
+                diff_pct,
+            } => {
+                self.latest_output = Some(path.clone());
+                self.last_diff_pct = Some(diff_pct);
+                self.status_title = format!("已更新为更完整画面 · 第 {index} 张");
+                self.status_level = LogLevel::Success;
+                self.auto_send_if_enabled(path, cx);
+            }
             SessionEvent::VideoProgress { frames, elapsed_ms } => {
                 let _ = frames;
                 self.elapsed_ms = elapsed_ms;
@@ -3811,7 +3822,7 @@ impl CaptureApp {
                         .text_size(px(11.5))
                         .text_color(theme::text2())
                         .line_height(px(18.))
-                        .child("阈值表示变化区域占监测画面的百分比（默认 10%）：拖动滑竿或直接输入数字即可调节。开始监测后会立即保存首帧作为第 1 张；之后变化达到阈值才保存。若画面内容相同但后续帧明显更清晰，会自动用更清晰的画面更新最近一张截图。开启「仅监测指定区域」时只比较区域内画面。"),
+                        .child("阈值表示变化区域占监测画面的百分比（默认 10%）：拖动滑竿或直接输入数字即可调节。未设置监测等待时开始监测后会立即保存首帧作为第 1 张；之后变化达到阈值才保存。若画面内容相同但后续帧明显更清晰，会自动用更清晰的画面更新最近一张截图；若后续截图保留了之前画面内容并新增了内容（例如 PPT 动画逐步出现），会自动用更完整的结果替换最近一张截图并发送更新结果。开启「仅监测指定区域」时只比较区域内画面。"),
                 );
         }
         card_el

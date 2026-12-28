@@ -1,6 +1,8 @@
 use image::RgbaImage;
+use std::collections::HashMap;
 
 pub const DEFAULT_CHANGE_TOLERANCE: u8 = 12;
+pub const MIN_ADDED_CONTENT_PCT: f32 = 0.05;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ImageRegion {
@@ -109,15 +111,117 @@ impl FrameSignature {
         let tol = tolerance as i16;
         let mut changed = 0usize;
         for (a, b) in self.cells.iter().zip(other.cells.iter()) {
-            let dr = (a[0] as i16 - b[0] as i16).abs();
-            let dg = (a[1] as i16 - b[1] as i16).abs();
-            let db = (a[2] as i16 - b[2] as i16).abs();
-            if dr > tol || dg > tol || db > tol {
+            if cell_diff(*a, *b) > tol {
                 changed += 1;
             }
         }
         changed as f32 * 100.0 / total as f32
     }
+
+    pub fn added_content_ratio(&self, later: &Self, tolerance: u8) -> Option<f32> {
+        if self.width != later.width || self.height != later.height {
+            return None;
+        }
+        let total = self.cells.len().min(later.cells.len());
+        if total == 0 {
+            return None;
+        }
+        let background = self.dominant_background();
+        let tol = tolerance as i16;
+        let mut added = 0usize;
+        for (index, (earlier, candidate)) in self
+            .cells
+            .iter()
+            .zip(later.cells.iter())
+            .take(total)
+            .enumerate()
+        {
+            if cell_diff(*earlier, *candidate) <= tol {
+                continue;
+            }
+            if self.cell_is_background_like(index, background, tol) {
+                added += 1;
+            } else {
+                return None;
+            }
+        }
+        (added > 0).then_some(added as f32 * 100.0 / total as f32)
+    }
+
+    fn dominant_background(&self) -> [u8; 3] {
+        let mut buckets: HashMap<(u8, u8, u8), (u32, [u64; 3])> = HashMap::new();
+        for cell in &self.cells {
+            let key = (cell[0] >> 4, cell[1] >> 4, cell[2] >> 4);
+            let entry = buckets.entry(key).or_insert((0, [0; 3]));
+            entry.0 += 1;
+            entry.1[0] += u64::from(cell[0]);
+            entry.1[1] += u64::from(cell[1]);
+            entry.1[2] += u64::from(cell[2]);
+        }
+        let (_, (count, sum)) = buckets
+            .into_iter()
+            .max_by_key(|(_, (count, _))| *count)
+            .unwrap_or(((0, 0, 0), (0, [0; 3])));
+        if count == 0 {
+            return [0, 0, 0];
+        }
+        [
+            (sum[0] / u64::from(count)) as u8,
+            (sum[1] / u64::from(count)) as u8,
+            (sum[2] / u64::from(count)) as u8,
+        ]
+    }
+
+    fn cell_is_background_like(&self, index: usize, background: [u8; 3], tol: i16) -> bool {
+        let cell = self.cells[index];
+        if cell_diff(cell, background) <= tol {
+            return true;
+        }
+        let cols = self.cols as usize;
+        let rows = self.rows as usize;
+        if cols < 2 || rows < 2 || index >= self.cells.len() {
+            return false;
+        }
+        let x = index % cols;
+        let y = index / cols;
+        let mut sum = [0u32; 3];
+        let mut count = 0u32;
+        let mut add_neighbor = |nx: usize, ny: usize| {
+            let neighbor = self.cells[ny * cols + nx];
+            sum[0] += u32::from(neighbor[0]);
+            sum[1] += u32::from(neighbor[1]);
+            sum[2] += u32::from(neighbor[2]);
+            count += 1;
+        };
+        if x > 0 {
+            add_neighbor(x - 1, y);
+        }
+        if x + 1 < cols {
+            add_neighbor(x + 1, y);
+        }
+        if y > 0 {
+            add_neighbor(x, y - 1);
+        }
+        if y + 1 < rows {
+            add_neighbor(x, y + 1);
+        }
+        if count < 2 {
+            return false;
+        }
+        let average = [
+            (sum[0] / count) as u8,
+            (sum[1] / count) as u8,
+            (sum[2] / count) as u8,
+        ];
+        cell_diff(cell, average) <= tol
+    }
+}
+
+fn cell_diff(a: [u8; 3], b: [u8; 3]) -> i16 {
+    let dr = (i16::from(a[0]) - i16::from(b[0])).abs();
+    let dg = (i16::from(a[1]) - i16::from(b[1])).abs();
+    let db = (i16::from(a[2]) - i16::from(b[2])).abs();
+    dr.max(dg).max(db)
 }
 
 pub fn frame_sharpness(image: &RgbaImage, region: Option<ImageRegion>) -> f32 {
@@ -299,6 +403,104 @@ mod tests {
             .intersect(200, 200),
             None
         );
+    }
+
+    #[test]
+    fn added_content_is_detected_when_previous_content_is_preserved() {
+        let background = solid(320, 200, [245, 245, 245]);
+        let mut earlier = background.clone();
+        for y in 60..100 {
+            for x in 30..70 {
+                earlier.put_pixel(x, y, Rgba([30, 30, 30, 255]));
+            }
+        }
+        let mut later = earlier.clone();
+        for y in 110..150 {
+            for x in 180..260 {
+                later.put_pixel(x, y, Rgba([20, 60, 200, 255]));
+            }
+        }
+        let earlier_sig = FrameSignature::from_image(&earlier);
+        let later_sig = FrameSignature::from_image(&later);
+        let added = earlier_sig
+            .added_content_ratio(&later_sig, 12)
+            .expect("later frame adds content");
+        assert!(added > 1.0, "added was {added}");
+        assert!(later_sig.added_content_ratio(&earlier_sig, 12).is_none());
+        assert!(earlier_sig.added_content_ratio(&earlier_sig, 12).is_none());
+    }
+
+    #[test]
+    fn changed_or_removed_previous_content_is_not_more_complete() {
+        let background = solid(320, 200, [245, 245, 245]);
+        let mut original = background.clone();
+        for y in 60..90 {
+            for x in 20..60 {
+                original.put_pixel(x, y, Rgba([30, 30, 30, 255]));
+            }
+        }
+        for y in 110..140 {
+            for x in 20..60 {
+                original.put_pixel(x, y, Rgba([30, 30, 30, 255]));
+            }
+        }
+        let original_sig = FrameSignature::from_image(&original);
+
+        let mut moved = background.clone();
+        for y in 60..90 {
+            for x in 80..120 {
+                moved.put_pixel(x, y, Rgba([30, 30, 30, 255]));
+            }
+        }
+        assert!(
+            original_sig
+                .added_content_ratio(&FrameSignature::from_image(&moved), 12)
+                .is_none()
+        );
+
+        let mut removed = original.clone();
+        for y in 110..140 {
+            for x in 20..60 {
+                removed.put_pixel(x, y, Rgba([245, 245, 245, 255]));
+            }
+        }
+        assert!(
+            original_sig
+                .added_content_ratio(&FrameSignature::from_image(&removed), 12)
+                .is_none()
+        );
+
+        let mut recolored = original.clone();
+        for y in 110..140 {
+            for x in 20..60 {
+                recolored.put_pixel(x, y, Rgba([200, 20, 20, 255]));
+            }
+        }
+        assert!(
+            original_sig
+                .added_content_ratio(&FrameSignature::from_image(&recolored), 12)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn added_content_works_on_gradient_background() {
+        let mut earlier = RgbaImage::new(320, 200);
+        for y in 0..200 {
+            for x in 0..320 {
+                let shade = (x * 255 / 319) as u8;
+                earlier.put_pixel(x, y, Rgba([shade, shade, shade, 255]));
+            }
+        }
+        let mut later = earlier.clone();
+        for y in 40..80 {
+            for x in 40..80 {
+                later.put_pixel(x, y, Rgba([250, 20, 20, 255]));
+            }
+        }
+        let earlier_sig = FrameSignature::from_image(&earlier);
+        let later_sig = FrameSignature::from_image(&later);
+        assert!(earlier_sig.added_content_ratio(&later_sig, 12).is_some());
     }
 
     #[test]
